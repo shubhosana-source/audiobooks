@@ -78,6 +78,8 @@ async function bookText(b) {
   for (const p of b.parts) { const k = p.subs && SUB.find(x => p.subs[x]); if (!k) throw Error(b.parts.length > 1 ? `"${p.name}" has no subtitles yet. Make subtitles first.` : 'This audiobook has no subtitles yet. Make subtitles first.'); parseSubs(await (await p.subs[k].get()).text(), k).forEach((s, i) => all.push({ t: s.t, p: i % 8 === 0 })); }
   return all;
 }
+/** What a translation is named after: a recording's title without its old language and labels, so the new language is never cut off the end. */
+const bareTitle = b => b.kind !== 'audio' ? b.title : split(b)[0].replace(new RegExp(`\\s*\\((?:${TONGUES.split(' ').join('|')})\\)`, 'gi'), '').trim() || b.title;
 async function narrateBook(b, to) {
   if (!await Lap.connect()) return Local.ask(b, to); const d = $('mk'); let ss; try { ss = await bookText(b); } catch (e) { return say(e.message); } if (!ss.length) return say('This book has no text to read');
   const from = langOf(b.title, ss.slice(0, 300).map(s => s.t).join(' ')), { voice, langs, ai } = Lap.info, parts = toParts(ss), secs = ss.reduce((a, s) => a + s.t.length, 0) / 15.5, sel = $('mkLang'); sel.textContent = '';
@@ -87,7 +89,7 @@ async function narrateBook(b, to) {
   const paint = () => { const c = sel.value, tr = c !== from, can = voice.includes(c), len = secs < 5400 ? Math.max(1, Math.round(secs / 60)) + ' minutes' : (secs / 3600).toFixed(1) + ' hours';
     $('mkGo').disabled = !can && !tr; $('mkInfo').textContent = `This book is already in ${langs[from]}. ` + (can ? `Laptop voice, about ${len}, ${parts.length} part${parts.length > 1 ? 's' : ''}.` : tr ? `Voice Studio cannot speak ${langs[c]} yet. The translation is saved as an ebook that this device's own voice reads.` : `Voice Studio cannot speak ${langs[c]} yet. Press Play to hear this device's own voice.`) + (tr ? ' The translation is made by AI and can contain mistakes.' : '') + ' Keep the laptop on.'; };
   if (to && [...sel.options].some(o => o.value === to)) sel.value = to; $('mkTry').checked = false; sel.onchange = paint; paint(); d.showModal();
-  $('mkGo').onclick = async () => { d.close(); const lang = sel.value; try { const r = await Lap.call('api/narrate', { body: { title: b.title, parts: $('mkTry').checked ? parts.slice(0, 1) : parts, lang, translate: lang !== from } }); if (!PC) store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: $('mkTry').checked ? 1 : parts.length, text: !r.audio, base: r.base }]); say('The laptop has started. Progress is shown ' + (PC ? 'under Create.' : 'on the main page.')); PC ? watch() : sync(); } catch (e) { say(e.message); } };
+  $('mkGo').onclick = async () => { d.close(); const lang = sel.value; try { const r = await Lap.call('api/narrate', { body: { title: lang !== from ? bareTitle(b) : b.title, parts: $('mkTry').checked ? parts.slice(0, 1) : parts, lang, translate: lang !== from } }); if (!PC) store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: $('mkTry').checked ? 1 : parts.length, text: !r.audio, base: r.base }]); say('The laptop has started. Progress is shown ' + (PC ? 'under Create.' : 'on the main page.')); PC ? watch() : sync(); } catch (e) { say(e.message); } };
 }
 let syT; async function sync() {
   clearTimeout(syT); const todo = load('pending', []); $('making').textContent = ''; if (PC || !todo.length) return;

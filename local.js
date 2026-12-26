@@ -122,7 +122,7 @@ const Local = (() => {
     if (!['en', 'hi'].includes(to) || to !== from && !['en', 'hi'].includes(from)) throw Error('This device can make audiobooks in English and Hindi. Other languages need the laptop.');
     const dir = to !== from ? from + '-' + to : ''; if (dir && !await Ear.ensure(dir)) throw Error('Translation was not set up.');
     if (Natural.handheld) { if (!Natural.laptop && !await Natural.ready(to === 'hi')) throw Error('The reading voice is not downloaded yet. Connect to Wi-Fi and try again.'); } else if (!Natural.saved() && !confirm('Get the natural voices? They download about 95 MB once, then work offline, in English and Hindi.')) throw Error('The natural voice is not downloaded.'); if (!Natural.handheld) await Natural.load(say);
-    let parts = toParts(ss, 9000); if (first) parts = parts.slice(0, 1); const name = clean(clean(b.title).slice(0, 80)) + (dir ? to === 'hi' ? ' (Hindi)' : ' (English)' : ''); await navigator.storage?.persist?.();
+    let parts = toParts(ss, 9000); if (first) parts = parts.slice(0, 1); const name = clean(clean(dir ? bareTitle(b) : b.title).slice(0, 80)) + (dir ? to === 'hi' ? ' (Hindi)' : ' (English)' : ''); await navigator.storage?.persist?.();
     jobs = jobs.filter(j => j.name !== name || j === active); if (active?.name !== name) jobs.push({ name, parts, dir, voice: Natural.voice, on: true, state: 'waiting' }); await keepJobs(); paint(); go1(); return { name, hours: ss.reduce((a, s) => a + s.t.length, 0) / 15.5 / 3600 };
   }
   /** The choices window for making an audiobook without the laptop. */
