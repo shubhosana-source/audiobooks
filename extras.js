@@ -351,7 +351,7 @@ function choose(text, yes, no, o) {
 async function command(t, o) {
   const care = Dio.care(t); if (care) return care;
   if (o.talk) t = mend(t);
-  if (asking && o.talk) { const a = asking; if (QUIT.test(t.trim())) { asking = null; o.hits.textContent = ''; return { text: 'Okay.' }; } if (YES.test(t.trim())) return a.yes(); if (NO.test(t.trim())) return a.no(); asking = null; }
+  if (asking && o.talk) { const a = asking; if (QUIT.test(t.trim())) { asking = null; o.hits.textContent = ''; return { text: 'Okay.' }; } if (YES.test(t.trim())) return surely(t) ? a.yes() : { text: 'Was that a yes for me? Say "yes, do it", or "next".', more: true }; if (NO.test(t.trim())) return a.no(); asking = null; }
   o.said = t; const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs;
   const x = (!r || ['play', 'goto', 'verse'].includes(r.do)) && !(r?.do === 'play' && /^(?:play|listen|start)/i.test(t) && best(r.q, .75)) && !(r?.do === 'goto' && r.v !== 'shlok') && named(t);
   if (x && x.how >= .75) return openScripture(x, o);
