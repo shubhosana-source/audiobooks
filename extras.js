@@ -26,8 +26,15 @@ const Lap = {
   }
 };
 function paintLap() { if (!PC) $('lapState').textContent = Lap.info ? 'Connected to your laptop.' : Lap.cfg ? 'Laptop not connected. Generating new audio needs the same Wi-Fi or a USB cable with tethering on.' : 'Not paired yet. On the laptop, open the player, open Create, turn on Phone link and scan the code.'; }
+/** A scanned code opens in the device's default browser. The books and their folder live in Chrome, so the link can be handed over with one tap. */
+const otherBrowser = () => /Android/.test(navigator.userAgent) && !(navigator.userAgentData?.brands || []).some(b => b.brand === 'Google Chrome');
+const chromeLink = c => `intent://${location.host}${location.pathname}#link=${btoa(JSON.stringify({ a: c.a, k: c.k })).replace(/\+/g, '-').replace(/\//g, '_')}#Intent;scheme=https;package=com.android.chrome;end`;
+function paintMove() {
+  $('toChrome')?.remove(); const c = Lap.cfg; if (PC || !c || location.protocol !== 'https:' || !otherBrowser()) return;
+  const b = el('div', { className: 'box' }, el('h2', { textContent: 'One more step: open Chrome' }), el('p', { className: 'dim', textContent: 'This is not Chrome, so your audiobook folder cannot be used here. Tap the button and Chrome opens, already linked to your laptop. If Chrome asks about devices on your network, tap Allow.' }), el('a', { className: 'glink', href: chromeLink(c), textContent: 'Open in Chrome' })); b.id = 'toChrome'; document.querySelector('main')?.prepend(b);
+}
 function pair(code) {
-  try { const c = JSON.parse(atob(code.trim().replace(/^.*#link=/, '').replace(/-/g, '+').replace(/_/g, '/'))); if (!Array.isArray(c.a) || !c.k || !c.a.every(a => /^[a-z0-9.-]+:\d+$/i.test(a))) throw 0; store('laptop', { a: c.a, k: c.k }); Lap.connect().then(ok => { say(ok ? 'Laptop connected' : 'Code saved, but the laptop did not answer yet'); }); }
+  try { const c = JSON.parse(atob(code.trim().replace(/^.*#link=/, '').replace(/-/g, '+').replace(/_/g, '/'))); if (!Array.isArray(c.a) || !c.k || !c.a.every(a => /^[a-z0-9.-]+:\d+$/i.test(a))) throw 0; store('laptop', { a: c.a, k: c.k }); paintMove(); Lap.connect().then(ok => { say(ok ? 'Laptop connected' : 'Code saved, but the laptop did not answer yet'); }); }
   catch { say('That pairing code is not valid'); }
 }
 $('lapPair').onclick = () => { if ($('lapCode').value.trim()) { pair($('lapCode').value); $('lapCode').value = ''; } else Lap.connect().then(ok => say(ok ? 'Laptop connected' : 'Laptop not found')); };
@@ -439,7 +446,7 @@ addEventListener('hashchange', route);
   else { try { dirs = await idb('kv', 'readonly', s => s.get('dirs')) || []; const old = !dirs.length && await idb('kv', 'readonly', s => s.get('dir')); if (old) dirs = [old]; } catch { } if ('serviceWorker' in navigator && isSecureContext) { const sw = navigator.serviceWorker, had = !!sw.controller; sw.register('sw.js').then(r => { r.update().catch(() => { }); document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => { }); }); }).catch(() => { });
     // A new version starts by itself when nothing is playing or being said.
     if (had) sw.addEventListener('controllerchange', () => { const go = () => { if (playing() || Shl.on || Talk.mode !== 'idle' || !$('tk').hidden || !$('player').hidden || document.activeElement?.matches('input,textarea')) return setTimeout(go, 5000); location.reload(); }; go(); }); } paintLap(); }
-  ytSetup(); try { await refresh(); } catch (e) { say('Could not load the library: ' + e.message); }
+  paintMove(); ytSetup(); try { await refresh(); } catch (e) { say('Could not load the library: ' + e.message); }
   await route(); if (!PC && Lap.cfg) (load('pending', []).length ? sync() : Lap.connect());
 })();
 
