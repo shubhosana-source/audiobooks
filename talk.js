@@ -185,6 +185,7 @@ const Talk = (() => {
   }
   function setup() {
     icon($('tkMic'), 'mic'); icon($('tkSet'), 'more'); icon($('tkX'), 'down'); $('tkMic').onclick = tap; $('tkSet').onclick = opts;
+    $('tabs').addEventListener('click', e => { if (e.isTrusted && !$('tk').hidden && $('tkHits').childNodes.length) $('tkX').click(); });
     $('tkX').onclick = () => { hush(); asking = null; rest(); $('tk').hidden = true; $('tkOpts').hidden = true; reply(''); $('tkYou').textContent = ''; };
     $('tkForm').onsubmit = e => { e.preventDefault(); const t = $('tkQ').value.trim(); $('tkQ').value = ''; if (t) { hush(); run(t, true); } };
     document.addEventListener('visibilitychange', () => { if (!document.hidden && set.wake && !mic && mode === 'idle' && !busy && navigator.userActivation?.hasBeenActive) ears().then(rest, () => { }); else lit(); });
@@ -200,7 +201,10 @@ const Talk = (() => {
 /* ---------- what was just said, and what it relates to ---------- */
 async function justSaid() {
   if (!cur) throw Error('Nothing is open. Play something first.');
-  if (segs.length && si >= 0) return segs.slice(Math.max(0, si - 2), si + 1).map(s => s.t).join(' ');
+  if (segs.length && si >= 0) { // captions break anywhere, so this starts and ends at a sentence where one is near
+    let a = Math.max(0, si - 2), z = si; const end = s => /[.?!\u0964]['"\u201d\u2019)]*\s*$/.test(s.t); for (let k = 0; k < 3 && a > 0 && !end(segs[a - 1]); k++) a--; for (let k = 0; k < 2 && z < segs.length - 1 && !end(segs[z]); k++) z++;
+    let t = segs.slice(a, z + 1).map(s => s.t).join(' ').replace(/\s+/g, ' ').trim(); const last = Math.max(...['. ', '? ', '! ', '\u0964 '].map(x => t.lastIndexOf(x))); if (!end({ t }) && last > 40) t = t.slice(0, last + 1); return t;
+  }
   if (cur.b.kind === 'text') throw Error('Start reading first.');
   if (!await Lap.connect()) { const t = await Local.moment(x => $('tkSay').textContent = x); if (!t) throw Error('I could not make out any words just before this point.'); return t; }
   const f = cur.b.parts[cur.i].f, j = await Lap.call('api/moment', { body: { at: au.currentTime, ...(cur.b.online === 'Osho World' ? { osho: f.path } : { path: f.path }) }, wait: 90000 }); if (!j.text) throw Error('I could not make out any words just before this point.'); return j.text;

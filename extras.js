@@ -72,10 +72,10 @@ async function narrateBook(b) {
   if (!await Lap.connect()) return Local.ask(b); const d = $('mk'); let ss; try { ss = await bookText(b); } catch (e) { return say(e.message); } if (!ss.length) return say('This book has no text to read');
   const from = langOf(b.title, ss.slice(0, 300).map(s => s.t).join(' ')), { voice, langs, ai } = Lap.info, parts = toParts(ss), secs = ss.reduce((a, s) => a + s.t.length, 0) / 15.5, sel = $('mkLang'); sel.textContent = '';
   const add = (c, t) => sel.append(el('option', { value: c, textContent: t })); if (b.kind === 'text') add(from, `${langs[from]} (original)`);
-  if (ai) for (const [c, n] of Object.entries(langs)) if (c !== from) add(c, 'Translate to ' + n);
+  if (ai) for (const [c, n] of Object.entries(langs).sort((a, b) => ['hi', 'en'].includes(b[0]) - ['hi', 'en'].includes(a[0]) || voice.includes(b[0]) - voice.includes(a[0]))) if (c !== from) add(c, 'Translate to ' + n); // Hindi and English first, then what the laptop can also speak
   if (!sel.options.length) return say('Start Ollama on the laptop to translate'); $('mkName').textContent = b.title;
   const paint = () => { const c = sel.value, tr = c !== from, can = voice.includes(c), len = secs < 5400 ? Math.max(1, Math.round(secs / 60)) + ' minutes' : (secs / 3600).toFixed(1) + ' hours';
-    $('mkGo').disabled = !can && !tr; $('mkInfo').textContent = (can ? `Laptop voice, about ${len}, ${parts.length} part${parts.length > 1 ? 's' : ''}.` : tr ? `Voice Studio cannot speak ${langs[c]} yet. The translation is saved as an ebook that this device's own voice reads.` : `Voice Studio cannot speak ${langs[c]} yet. Press Play to hear this device's own voice.`) + (tr ? ' The translation is made by AI and can contain mistakes.' : '') + ' Keep the laptop on.'; };
+    $('mkGo').disabled = !can && !tr; $('mkInfo').textContent = `This book is already in ${langs[from]}. ` + (can ? `Laptop voice, about ${len}, ${parts.length} part${parts.length > 1 ? 's' : ''}.` : tr ? `Voice Studio cannot speak ${langs[c]} yet. The translation is saved as an ebook that this device's own voice reads.` : `Voice Studio cannot speak ${langs[c]} yet. Press Play to hear this device's own voice.`) + (tr ? ' The translation is made by AI and can contain mistakes.' : '') + ' Keep the laptop on.'; };
   sel.onchange = paint; paint(); d.showModal();
   $('mkGo').onclick = async () => { d.close(); const lang = sel.value; try { const r = await Lap.call('api/narrate', { body: { title: b.title, parts: $('mkTry').checked ? parts.slice(0, 1) : parts, lang, translate: lang !== from } }); if (!PC) store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: $('mkTry').checked ? 1 : parts.length, text: !r.audio, base: r.base }]); say('The laptop has started. Progress is shown ' + (PC ? 'under Create.' : 'on the main page.')); PC ? watch() : sync(); } catch (e) { say(e.message); } };
 }
@@ -247,6 +247,8 @@ function rule(t) {
 const RATES = () => [...$('rate').options].map(x => +x.value);
 const byOsho = q => { const l = oshoFind(q); if (!l.length) return null; const hindi = l.filter(b => b.lang === oLang); return (hindi.length ? hindi : l).sort((a, b) => a.title.length - b.title.length)[0]; };
 /** Runs a command. Answers {text, go: play afterwards, keep: false when the book should stay paused, more: listen again}. */
+/** The first whole sentences of a text, never a sentence cut in half. */
+const wholeBit = (t, n) => { t = String(t).trim(); if (t.length <= n) return t; const c = t.slice(0, n), e = Math.max(...['. ', '? ', '! ', '\u0964 '].map(x => c.lastIndexOf(x))); return e > 40 ? c.slice(0, e + 1) : c.replace(/\s+\S*$/, '') + '...'; };
 async function act(c, o) {
   const note = o.note, hits = o.hits; hits.textContent = '';
   const play = async (b, i, extra = '') => { if (b.online) note(`Connecting to ${b.online}. This can take a moment on slow internet...`); await openBook(b, i, undefined, !o.talk); if (!cur?.ready) return { text: $('tx').textContent || 'That could not be opened.' }; const nm = i != null && b.parts.length > 1 ? clean1(b.parts[i].name) : ''; return { text: `${extra}Playing ${nm || split(b)[0]}${b.online ? ', from ' + b.online : ''}.`, go: o.talk }; };
@@ -265,14 +267,14 @@ async function act(c, o) {
     case 'goto': $('player').hidden = true; go(c.v); return { text: `Here ${/^(?:your|the scriptures|free books)/.test(c.name) ? 'are' : 'is'} ${c.name}.` };
     case 'verse': { if (!await Shl.has(c.id)) { go('shlok'); if (!await Shl.gita(...c.id.match(/\d+/g).map(Number))) return { text: `${c.name} is not on this device yet. Open Shlokas, then Get more.` }; } await openVerse(c.id); return { text: `${c.name}.`, keep: false }; }
     case 'google': {
-      if (!navigator.onLine && c.q) { const l = await related(c.q, note, '').catch(() => []); hits.append(...l.map(x => verseCard(x.v, x.why))); return { text: `Google needs internet, and this device is offline.${l.length ? ` From the scriptures here, the closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${l[0].v.translation.slice(0, 220)}` : ''}` }; }
+      if (!navigator.onLine && c.q) { const l = await related(c.q, note, '').catch(() => []); hits.append(...l.map(x => verseCard(x.v, x.why))); return { text: `Google needs internet, and this device is offline.${l.length ? ` From the scriptures here, the closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${wholeBit(l[0].v.translation, 220)}` : ''}` }; }
       const q = c.q || await justSaid(), url = 'https://www.google.com/search?q=' + encodeURIComponent((c.q ? '' : '"') + q.split(/\s+/).slice(0, 30).join(' ') + (c.q ? '' : '"')), w = o.talk ? null : open(url, '_blank', 'noopener'), k = await webSays(q).catch(() => ({ text: '', from: [] }));
       hits.append(el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', className: 'glink', textContent: 'Open the Google results' })), ...k.from.map(([t, u]) => el('p', {}, el('a', { href: u, target: '_blank', rel: 'noopener', textContent: t })))); return { text: k.text || `I found no free page that explains ${c.q ? c.q : 'that phrase'}. Tap the link to see what Google shows.` };
     }
     case 'related': {
       const here = !c.q && view === 'shlok' && $('player').hidden && Shl.E?.shlokas.find(s => s.id === Shl.E.state.activeId), q = c.q || here?.translation || here?.hindiMeaning || await justSaid(), l = await related(q, note, c.q ? o.said : '', here?.id); if (!l.length) return { text: 'I found no verse that truly matches that.' };
       hits.append(...l.map(x => verseCard(x.v, x.why))); if (!c.q) hits.prepend(el('q', { textContent: q.slice(0, 260) }));
-      return { text: `The closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${l[0].v.translation.slice(0, 260)}${l.length > 1 ? ` I also found ${l.slice(1).map(x => x.v.scripture + ' ' + x.v.ref.replace('.', ', verse ')).join(' and ')}.` : ''}` };
+      return { text: `The closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${wholeBit(l[0].v.translation, 260)}${l.length > 1 ? ` I also found ${l.slice(1).map(x => x.v.scripture + ' ' + x.v.ref.replace('.', ', verse ')).join(' and ')}.` : ''}` };
     }
     case 'play': {
       if (c.b) return play(c.b, undefined, c.say ? c.say + ' ' : '');

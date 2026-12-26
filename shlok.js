@@ -161,7 +161,8 @@ const Shl = (() => {
   function bar() {
     const b = $('vbar'); b.hidden = view !== 'shlok' || !E || !!$('askQ').value.trim() || !!panel; if (b.hidden) return;
     if (!b.firstChild) b.append(el('p', { id: 'vnote', className: 'dim', ariaLive: 'polite' }), el('div', { className: 'row' }, ib('prev', 'Previous verse', () => step(-1)), el('button', { type: 'button', id: 'vplay', className: 'pri', onclick: () => on ? pause() : play() }), ib('next', 'Next verse', () => step(1)), ib('tune', 'Reading options', () => { $('vopt').hidden = !$('vopt').hidden; })), options());
-    const p = $('vplay'), s = el('span'); icon(s, on ? 'pause' : 'play'); p.replaceChildren(s, on ? 'Pause' : held ? 'Continue' : 'Listen'); $('vnote').textContent = note;
+    const p = $('vplay'), w = on ? 'Pause' : held ? 'Continue' : 'Listen'; if (p.dataset.w !== w) { p.dataset.w = w; const s = el('span'); icon(s, on ? 'pause' : 'play'); p.replaceChildren(s, w); } // left alone while it says the same, so a tap is never lost
+    $('vnote').textContent = note;
   }
   function options() {
     const s = (k, n, os) => el('label', {}, n, el('select', { onchange: e => { setOpt({ [k]: e.target.value }); if (k === 'speed') { chant.playbackRate = +opt.speed; Natural.out.playbackRate = +opt.speed; } else { const was = on; hush(); if (was) play(); } } }, ...os.map(([a, b]) => el('option', { value: a, textContent: b, selected: opt[k] === a }))));
