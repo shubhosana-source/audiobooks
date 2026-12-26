@@ -6,7 +6,8 @@ const CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/', HF = 'h
 const V = { qm_hi: 'hi/hi_IN/pratham/medium/hi_IN-pratham-medium', qf_hi: 'hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium', qf_en: 'en/en_US/ljspeech/medium/en_US-ljspeech-medium', qm_en: 'en/en_US/john/medium/en_US-john-medium' };
 ort.env.wasm.wasmPaths = CDN; ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) : 1;
 const have = {}; let speakMod, chain = Promise.resolve();
-self.onmessage = e => { chain = chain.then(() => run(e.data)); };
+// A download can take minutes, so it never stands in the way of a sentence that is waiting to be read.
+self.onmessage = e => { if (e.data.load) run(e.data); else chain = chain.then(() => run(e.data)); };
 async function file(path, tell) {
   const c = await caches.open(STORE), u = HF + path, hit = await c.match(u); if (hit) return hit;
   let r = await fetch(new URL('voice/fast/' + path.split('/').pop(), location.href)).catch(() => null); if (!r?.ok || /html/.test(r.headers.get('content-type') || '')) r = await fetch(u); if (!r.ok) throw Error('The quick voice could not be downloaded');
