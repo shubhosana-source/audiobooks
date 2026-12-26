@@ -73,7 +73,7 @@ const Natural = (() => {
   }
   const qFor = (v, deva) => (v[0] === 'q' ? v.slice(0, 2) : v[1] === 'm' ? 'qm' : 'qf') + (deva ? '_hi' : '_en');
   /** The voice asked for, or another quick one of the same language that is already here while that one downloads. */
-  const nowQ = q => qSaved().includes(q) ? q : ['qd', 'qm', 'qf'].map(x => x + q.slice(2)).find(x => qSaved().includes(x)) || q;
+  const nowQ = q => qSaved().includes(q) ? q : (q.startsWith('qd') ? ['qm'] : ['qd', 'qm', 'qf']).map(x => x + q.slice(2)).find(x => qSaved().includes(x)) || q;
   /* Sentences prepared earlier are kept on the device, so they start at once. */
   const hash = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
   const at = (v, t) => new URL('saved-voice/' + v + '-' + hash(t), location.href).href, shelf = new Set(); if (self.caches) caches.open('voice-saved').then(c => c.keys()).then(k => k.forEach(r => shelf.add(r.url))).catch(() => { });
@@ -156,7 +156,8 @@ const Natural = (() => {
     while (queue.length && my === run) {
       const u = queue.shift();
       try {
-        const p = plan(u); if (!p.natural && !p.device) throw Error('This device has no voice for this language yet');
+        const p = plan(u); if ((u.natural || voice || 'qd').startsWith('qd')) u.pitch = Math.min(u.pitch, .6); // until his own voice has arrived
+        if (!p.natural && !p.device) throw Error('This device has no voice for this language yet');
         if (p.natural) try { await byNatural(u, p.natural, my, p.device); } catch (e) { if (my !== run || !p.device) throw e; note(e.message + '. Using this device\'s voice.'); await byDevice(u); }
         else try { await byDevice(u); } catch (e) { if (my !== run || !slow()) throw e; await byNatural(u, fit(u.natural || voice || 'af_heart', p.L === 'hi'), my); } // the device voice is broken: slow is better than silent
         if (my !== run) return; u.onend?.({});

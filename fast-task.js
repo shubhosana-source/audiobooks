@@ -5,7 +5,7 @@ import Speak from './voice/lib/espeak-ng.js';
 const CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/', HF = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/', STORE = 'fast-voice';
 const V = { qd_en: 'en/en_US/norman/medium/en_US-norman-medium', qd_hi: 'hi/hi_IN/pratham/medium/hi_IN-pratham-medium', qm_hi: 'hi/hi_IN/pratham/medium/hi_IN-pratham-medium', qf_hi: 'hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium', qf_en: 'en/en_US/ljspeech/medium/en_US-ljspeech-medium', qm_en: 'en/en_US/john/medium/en_US-john-medium' };
 ort.env.wasm.wasmPaths = CDN; ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) : 1;
-const have = {}; const LOW = { qd_en: .96, qd_hi: .92 }; let speakMod, chain = Promise.resolve();
+const have = {}; const LOW = { qd_en: .88, qd_hi: .84 }; let speakMod, chain = Promise.resolve();
 // A download can take minutes, so it never stands in the way of a sentence that is waiting to be read.
 self.onmessage = e => { if (e.data.load || e.data.ids) run(e.data); else chain = chain.then(() => run(e.data)); };
 async function file(path, tell) {
@@ -58,8 +58,9 @@ async function run(m) {
     if (m.ids) return postMessage({ id: m.id, ids: await big(m.text) });
     const low = LOW[m.voice] || 1, { cfg, s } = await get(m.voice); if (m.load) { await ids(cfg.espeak.voice === 'hi' ? 'नमस्ते' : 'Hello', cfg); return postMessage({ id: m.id, ok: true }); }
     const t0 = performance.now(), clips = [], rate = Math.round(cfg.audio.sample_rate * low), gap = new Float32Array(rate * .16 | 0);
-    for (const t of pieces(m.text, 220)) { if (!/[\p{L}\p{N}]/u.test(t)) continue; const x = await ids(t, cfg), i = cfg.inference, r = await s.run({ input: new ort.Tensor('int64', BigInt64Array.from(x, BigInt), [1, x.length]), input_lengths: new ort.Tensor('int64', BigInt64Array.of(BigInt(x.length)), [1]), scales: new ort.Tensor('float32', Float32Array.of(i.noise_scale, i.length_scale * (cfg.espeak.voice === 'hi' ? 1.08 : 1.06), i.noise_w), [3]) }); clips.push(r.output.data.slice(), gap); r.output.dispose?.(); }
+    for (const t of pieces(m.text, 220)) { if (!/[\p{L}\p{N}]/u.test(t)) continue; const x = await ids(t, cfg), i = cfg.inference, r = await s.run({ input: new ort.Tensor('int64', BigInt64Array.from(x, BigInt), [1, x.length]), input_lengths: new ort.Tensor('int64', BigInt64Array.of(BigInt(x.length)), [1]), scales: new ort.Tensor('float32', Float32Array.of(i.noise_scale, i.length_scale * (low < 1 ? low * 1.2 : 1.06), i.noise_w), [3]) }); clips.push(r.output.data.slice(), gap); r.output.dispose?.(); }
     const all = new Float32Array(clips.reduce((n, c) => n + c.length, 0) || rate / 5 | 0); let at = 0; for (const c of clips) { all.set(c, at); at += c.length; } if (!all.every(Number.isFinite)) throw Error('the voice made a broken sound');
+    if (low < 1) { const k = 1 - Math.exp(-2 * Math.PI * 90 / rate); let y = 0; for (let i = 0; i < all.length; i++) { y += k * (all[i] - y); all[i] += y * .5; } } // more chest
     let top = 0; for (const x of all) top = Math.max(top, Math.abs(x)); if (top > .05) for (let i = 0; i < all.length; i++) all[i] *= .9 / top;
     const ms = performance.now() - t0; if (m.raw) return postMessage({ id: m.id, pcm: all, rate, dur: all.length / rate, ms }, [all.buffer]); postMessage({ id: m.id, blob: wav(all, rate), dur: all.length / rate, ms });
   } catch (x) { postMessage({ id: m.id, error: String(x?.message || x) }); }
