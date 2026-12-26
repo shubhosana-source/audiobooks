@@ -3,6 +3,7 @@
 const Shl = (() => {
   const GROUP = [[1, 4, 6], [1, 16, 18], [1, 21, 22], [1, 32, 35], [1, 37, 38], [2, 42, 43], [5, 8, 9], [6, 11, 12], [6, 13, 14], [6, 20, 23], [11, 10, 11], [11, 26, 27], [12, 3, 4], [12, 6, 7], [12, 13, 14], [12, 18, 19], [13, 1, 2], [13, 6, 7], [13, 8, 12], [15, 3, 4], [16, 1, 3], [16, 13, 15], [17, 5, 6], [17, 26, 27], [18, 51, 53]];
   const GITA = [47, 72, 43, 42, 29, 47, 30, 28, 34, 42, 55, 20, 35, 27, 20, 24, 28, 78], NAMES = { 'Kabir Vani (Hindi)': 'Kabir', 'Ramcharitmanas (Hindi)': 'Ramcharitmanas' };
+  let gap = 0, flow = false; /* asked for by voice: go on verse after verse */
   const opt = { mode: 'full', src: 'chant', speed: '1', next: false, ...load('shlOpt', {}) }, setOpt = p => store('shlOpt', Object.assign(opt, p)), short = s => NAMES[s] || s;
   const chant = new Audio(); chant.preload = 'none';
   let E = null, v = null, panel = '', back = null, on = false, held = false, run = 0, qi = 0, queue = [], full = null, note = '', find = { q: '', s: '', t: '', f: '', n: 40 };
@@ -120,8 +121,8 @@ const Shl = (() => {
   const tell = t => { note = t; const e = $('vnote'); if (e) e.textContent = t; };
   const voiced = (t, l) => { const u = utter1(t, l); u.rate = +opt.speed; return u; };
   function speakFrom(my) {
-    if (my !== run) return; const it = queue[qi]; if (!it) { hush(); if (opt.next) { step(1).then(ok => ok && setTimeout(play, 700)); } else tell('Finished'); return; }
-    const u = voiced(it[0], it[1]); u.onstart = () => { if (my === run) { tell(''); lit(it[2]); } }; u.onend = () => { if (my === run) { qi++; speakFrom(my); } }; u.onerror = e => { if (my === run) { hush(true); tell(e.error); } };
+    if (my !== run) return; const it = queue[qi]; if (!it) { const fl = flow; hush(); if (opt.next || fl) { step(1).then(ok => { if (!ok) return; clearTimeout(gap); gap = setTimeout(() => { gap = 0; flow = fl; play(); }, 700); }); } else tell('Finished'); return; }
+    const u = voiced(it[0], it[1]); u.onstart = () => { if (my === run) { tell(''); lit(it[2]); } }; u.onend = () => { if (my === run) { qi++; speakFrom(my); } }; u.onerror = e => { if (my !== run) return; if (/interrupted|cancell?ed/.test(e.error) && !it[3]) { it[3] = 1; setTimeout(() => speakFrom(my), 400); return; } hush(true); tell(e.error); say(e.error); };
     Natural.tell = t => my === run && tell(t); Natural.speak(u); const nx = queue[qi + 1]; if (nx) Natural.prep(voiced(nx[0], nx[1]));
   }
   function chants() {
@@ -136,9 +137,9 @@ const Shl = (() => {
     if (opt.src === 'chant' && qi === 0) for (const u of chants()) { tell('Getting the chanting'); const ok = await sung(u, my); if (my !== run) return; if (ok) { qi = lines(v.devanagari).length; break; } }
     chant.pause(); speakFrom(my);
   }
-  function pause() { if (!on) return; run++; on = false; held = true; chant.pause(); Natural.cancel(); lit(); tell('Paused'); bar(); }
+  function pause() { if (gap) { clearTimeout(gap); gap = 0; held = true; flow = true; bar(); return; } if (!on) return; run++; on = false; held = true; chant.pause(); Natural.cancel(); lit(); tell('Paused'); bar(); }
   /** Stops and forgets the place. */
-  function hush(keep) { run++; const was = on; on = held = false; chant.pause(); if (was) Natural.cancel(); if (!keep) { queue = []; qi = 0; full = null; } lit(); if (was) tell(''); bar(); }
+  function hush(keep) { clearTimeout(gap); gap = 0; run++; const was = on; on = held = false; chant.pause(); if (was) Natural.cancel(); if (!keep) { queue = []; qi = 0; full = null; flow = false; } lit(); if (was) tell(''); bar(); }
   function one(l) { hush(); stop(); tick(); const my = ++run; on = true; bar(); queue = l.filter(x => x[0]); qi = 0; const nx = opt.next; opt.next = false; const end = () => { opt.next = nx; }; speakFrom(my); const t = setInterval(() => { if (my !== run) { clearInterval(t); end(); queue = []; qi = 0; } }, 200); }
   function bar() {
     const b = $('vbar'); b.hidden = view !== 'shlok' || !E || !!$('askQ').value.trim() || !!panel; if (b.hidden) return;
@@ -172,11 +173,11 @@ const Shl = (() => {
     if (/^(?:mark (?:this |it )?(?:verse )?(?:as )?read|i have read (?:this|it))$/i.test(t)) { flip('masteredIds', v.id, true); paint(); return { text: 'Marked as read.' }; }
     if (/^(?:save|bookmark|remember) (?:this|it|the)?(?: verse)?$/i.test(t)) { flip('bookmarkedIds', v.id, true); paint(); return { text: 'Verse saved.' }; }
     if (/^(?:explain|what (?:does|is the meaning of)) (?:this|it|the)?(?: verse)?(?: mean)?$/i.test(t) || /^explain$/i.test(t)) { if (!await AI.ready()) return { text: v.translation || v.hindiMeaning || 'This verse has no meaning saved yet.' }; const x = el('p'); return { text: await explain(x) || v.translation }; }
-    if (c?.do === 'pause' && (on || held)) { pause(); return { text: 'Paused.', keep: false }; } if (c?.do === 'resume') return go();
+    if (c?.do === 'pause' && (on || held || gap)) { pause(); return { text: 'Paused.', keep: false }; } if (c?.do === 'resume') return go();
     if (c?.do === 'speed') { const l = ['0.75', '1', '1.2', '1.5'], i = l.indexOf(opt.speed), n = c.n ? l.reduce((a, x) => Math.abs(x - c.n) < Math.abs(a - c.n) ? x : a) : c.by === 0 ? '1' : l[Math.max(0, Math.min(3, i + (c.by || 1)))]; setOpt({ speed: n }); const p = $('vopt')?.querySelectorAll('select')[2]; if (p) p.value = n; return { text: `Speed ${n}.` }; }
     return null;
   }
   /** Verses for the main search box. */
   let hitT; function hits(q, lib) { clearTimeout(hitT); if (q.length < 3) return; hitT = setTimeout(async () => { await engine(); if ($('askQ').value.trim() !== q) return; const l = search(q.replace(/\b(?:shlokas?|verses?|about)\b/gi, ' ').trim()).slice(0, 5); if (!l.length) return; lib.querySelector(':scope > p.dim')?.remove(); lib.append(el('section', { className: 'box' }, el('h2', { textContent: 'Verses' }), ...l.map(s => el('button', { className: 'book', onclick: () => { go('shlok'); show(s.id); } }, el('b', { textContent: `${short(s.scripture)} ${s.ref}` }), el('span', { className: 'dim', textContent: (s.translation || s.hindiMeaning || s.title).slice(0, 130) }))))); }, 350); }
-  return { paint, show, open: async id => { $('player').hidden = true; await engine(); panel = ''; back = null; const ok = byId(id) && (v = byId(id)); go('shlok'); if (ok) show(id); return !!ok; }, has: async id => { await engine(); return !!byId(id); }, gita, step, play, pause, hush, hold() { held = true; }, ask, hits, bar, restore, progress(t, p) { if (/^could not|unreachable|failed/i.test(t || '')) lastBad = t; getting = !getting ? '' : p >= 100 || !t ? t || getting : `${t} ${p ? p + '%' : ''}`; const e = $('vget'); if (e) e.textContent = getting; }, get on() { return on; }, get held() { return held; }, get verse() { return v; }, get opt() { return opt; }, get E() { return E; } };
+  return { paint, show, open: async id => { $('player').hidden = true; await engine(); panel = ''; back = null; const ok = byId(id) && (v = byId(id)); go('shlok'); if (ok) show(id); return !!ok; }, has: async id => { await engine(); return !!byId(id); }, gita, step, play, pause, hush, hold(f) { held = true; if (f) flow = true; }, ask, hits, bar, restore, progress(t, p) { if (/^could not|unreachable|failed/i.test(t || '')) lastBad = t; getting = !getting ? '' : p >= 100 || !t ? t || getting : `${t} ${p ? p + '%' : ''}`; const e = $('vget'); if (e) e.textContent = getting; }, get on() { return on || !!gap; }, get held() { return held; }, get verse() { return v; }, get opt() { return opt; }, get E() { return E; } };
 })();

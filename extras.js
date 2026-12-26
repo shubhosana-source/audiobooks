@@ -181,7 +181,27 @@ function paintFound(list, box) {
 /* ---------- assistant ---------- */
 const norm = t => t.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f']/g, '').match(/[\p{L}\p{N}\p{M}]+/gu) || [], FILL = new Set('the a an of by and to me my please book audiobook audio some something'.split(' '));
 const best = (q, min) => bestOf(q, books, min);
-function bestOf(q, books, min = .6) { const w = norm(q).filter(x => !FILL.has(x)); if (!w.length) return null; let top = null; for (const b of books) { const t = norm(b.title + ' ' + b.shelf), s = w.filter(x => t.some(y => y === x || x.length > 3 && y.startsWith(x))).length / w.length - b.title.length / 1e4; if (s >= min - .02 && (!top || s > top.s)) top = { b, s }; } return top?.b; }
+/** How well one spoken word fits one word of a title: spelling and sound both count, so "saptashati" finds "Saptshati". */
+function fits(x, y) {
+  if (x === y) return 1; if (/^\d+$/.test(x) || /^\d+$/.test(y)) return +x === +y ? 1 : 0; const a = fold(x), b = fold(y); if (a === b) return .98; if (x.length > 3 && y.startsWith(x)) return .95; if (x.length < 4 || y.length < 4) return 0;
+  const l = alike(a, b), k = bySound(x), n = bySound(y); return Math.max(l >= .7 ? l : 0, k.length > 2 && k === n ? .85 : 0);
+}
+/** The book that was asked for, how sure that is (0 to 1), and the part when one was named: "Fountainhead part 3". */
+function pickBook(q, list) {
+  let part = 0; const said = q.toLowerCase().replace(/\bvolume\b/g, 'vol').replace(/[a-z]+/g, w => SPELT.indexOf(w) > 0 ? SPELT.indexOf(w) : w).replace(/\b(?:part|chapter|talk|episode|number) (?:number )?0*(\d+)\b/g, (_, n) => { part = +n; return ' '; });
+  const w = norm(said).filter(x => !FILL.has(x) && !/^(?:stories|story|full|complete|from|book|books)$/.test(x)), use = w.length ? w : norm(said).filter(x => !FILL.has(x)); if (!use.length) return null; let top = null;
+  for (const b of list) {
+    const t = norm(b.title), h = norm(b.shelf), names = b.parts.length > 1 ? [] : t; let s = use.reduce((a, x) => a + Math.max(0, ...t.map(y => fits(x, y)), ...h.map(y => fits(x, y) * .9)), 0) / use.length;
+    if (use.length > 1 && s < .9) { const one = alike(fold(use.join('')), fold(t.slice(0, use.length).join(''))); if (one > .8) s = Math.max(s, one); }
+    if (part && b.parts.length < 2) { const n = names.filter(x => /^\d+$/.test(x)).map(Number); s += n.includes(part) ? .04 : n.length ? -.12 : 0; } s -= b.title.length / 5000; if (!top || s > top.s) top = { b, s };
+  }
+  if (!top || top.s < .97) for (const b of list) if (b.parts.length > 1) b.parts.forEach((p, i) => {
+    const t = norm(p.name || p), s = use.reduce((a, x) => a + Math.max(0, ...t.map(y => fits(x, y))), 0) / use.length - t.length / 500; if (s >= .75 && s > (top?.s || 0) + .03) top = { b, s, i, own: true };
+  });
+  if (top && part && !top.own && top.b.parts.length > 1) { const P = top.b.parts, k = P.findIndex(p => new RegExp('(?:part|ch|chapter|vol|\\s)\\W*0*' + part + '\\b', 'i').test((p.name || p).replace(/\d+\s*k\b/gi, ''))); top.i = k >= 0 ? k : part <= P.length ? part - 1 : undefined; }
+  return top;
+}
+function bestOf(q, books, min = .6) { const m = pickBook(q, books); return m && m.s >= Math.max(min, .8) - .02 ? m.b : undefined; }
 // "a free book about stoicism" -> "stoicism"
 const subject = q => q.replace(/^(?:(?:an?|some|any|the)\s+)?(?:(?:free|good|new|online)\s+)*(?:(?:(?:audio\s?|e-?)?books?|something|anything)\s+(?:about|on|by|of|called|named)\s+)/i, '') || q;
 const NUM = { half: .5, one: 1, a: 1, an: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
@@ -218,7 +238,7 @@ const byOsho = q => { const l = oshoFind(q); if (!l.length) return null; const h
 /** Runs a command. Answers {text, go: play afterwards, keep: false when the book should stay paused, more: listen again}. */
 async function act(c, o) {
   const note = o.note, hits = o.hits; hits.textContent = '';
-  const play = async (b, i, extra = '') => { if (b.online) note(`Connecting to ${b.online}. This can take a moment on slow internet...`); await openBook(b, i, undefined, !o.talk); if (!cur?.ready) return { text: $('tx').textContent || 'That could not be opened.' }; return { text: `${extra}Playing ${split(b)[0]}${b.online ? ', from ' + b.online : ''}.`, go: o.talk }; };
+  const play = async (b, i, extra = '') => { if (b.online) note(`Connecting to ${b.online}. This can take a moment on slow internet...`); await openBook(b, i, undefined, !o.talk); if (!cur?.ready) return { text: $('tx').textContent || 'That could not be opened.' }; const nm = i != null && b.parts.length > 1 ? clean1(b.parts[i].name) : ''; return { text: `${extra}Playing ${nm || split(b)[0]}${b.online ? ', from ' + b.online : ''}.`, go: o.talk }; };
   const open1 = () => { if (!cur?.ready) throw Error('Nothing is open. Tell me what to play.'); };
   switch (c.do) {
     case 'pause': stop(); tick(); return { text: 'Paused.', keep: false };
@@ -243,12 +263,17 @@ async function act(c, o) {
       return { text: `The closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${l[0].v.translation.slice(0, 260)}${l.length > 1 ? ` I also found ${l.slice(1).map(x => x.v.scripture + ' ' + x.v.ref.replace('.', ', verse ')).join(' and ')}.` : ''}` };
     }
     case 'play': {
-      if (c.b) return play(c.b, undefined, c.say ? c.say + ' ' : ''); const osho = /osho|ओशो/i.test(c.q) || c.online, b = (!osho || !c.online) && best(c.q, osho ? .75 : .6), t = byOsho(c.q.replace(/ओशो/, 'osho'));
-      if (b && !(osho && t)) return play(b); if (t && (osho || norm(c.q).filter(x => !FILL.has(x)).length > 1 || !b)) return play(t); if (b) return play(b);
+      if (c.b) return play(c.b, undefined, c.say ? c.say + ' ' : '');
+      // "play a book", "play something": the last one heard, or any of the listener's own.
+      if (/^(?:(?:an?|any|some|my|the|another|random|good|new|different|other)\s+)*(?:audio ?books?|books?|something|anything|it|this|that|one)(?: else)?$/i.test(c.q.trim())) { const mine = books.filter(b => b.kind === 'audio' && b !== cur?.b), last = cur?.b || mine.find(b => prog[b.key]); if (!mine.length && locked.length) return shutAway(c, o, null); if (/another|random|new|different|other|else/i.test(c.q) || !last) return mine.length ? play(mine[Math.floor(Math.random() * mine.length)]) : { text: 'There are no audiobooks on this device yet. Choose your folder on the main page.' }; return play(last); }
+      const osho = /osho|ओशो/i.test(c.q) || c.online, m = c.online ? null : pickBook(c.q, books.filter(b => b.kind === 'audio').length ? books : []), b = m && m.s >= .8 ? m.b : null, t = byOsho(c.q.replace(/ओशो/, 'osho'));
+      // The listener's own copy comes first: it starts at once and needs no internet.
+      if (b) return play(b, m.i); if (locked.length && !c.online) { const k = pickBook(c.q, load('libIndex', [])); if (k && k.s >= .8) return shutAway(c, o, k); }
+      if (t && (osho || norm(c.q).filter(x => !FILL.has(x)).length > 1 || !b)) return play(t); if (b) return play(b);
       const online = async () => { note(`"${c.q}" is not in your library. Looking online...`); const r = (await findOnline(subject(c.q))).filter(d => d.kind === 'audio' || !o.talk); paintFound(r, hits);
       const a = r.find(d => d.kind === 'audio'); if (a) { note('Found it. Starting...'); $('tk').hidden || 0; await streamBook1(a, o); return { text: `Playing ${a.title}, a free LibriVox recording.`, go: o.talk }; } return { text: `I found no free recording of ${c.q}.${r.length ? ' These ebooks may fit.' : ''}` };
       };
-      const near = !osho && o.talk && soundsLike(c.q); if (near) return near.how >= .85 ? play(near.b) : choose(`Did you mean ${split(near.b)[0]}?`, () => play(near.b), () => online(), o);
+      if (!osho && o.talk && m && m.s >= .62) return choose(`Did you mean ${split(m.b)[0]}?`, () => play(m.b, m.i), () => online(), o); if (locked.length && !c.online) return shutAway(c, o, null);
       return online();
     }
     case 'hunt': { const l = await hunt(c.q, c.where || '', c.kind || '', note); return offer(l, o); }
@@ -261,7 +286,7 @@ async function act(c, o) {
 async function streamBook1(d, o) { await streamBook(d); if (o.talk) { stop(); tick(); } }
 /** Understands one request, typed or spoken, and carries it out. */
 /** Small mishearings of the listener on this device, put right before a command is read. */
-function mend(t) { t = t.replace(/\bs(?:h|c|ch)?l[aeiou]+c?k[aeiou]*(?:s|rs|r)?\b/gi, w => /^(?:slack|slacks|slick|sleek|slicker|slicks)$/i.test(w) ? w : 'shlokas');
+function mend(t) { t = t.replace(/^(\W*(?:play|open|start) )(?:store|stores|oh so|usher|oshu|ocean|oshin|a show|the show|show)(?= (?:g|k)[ie]+th?a\b|\W*$)/i, '$1Osho'); t = t.replace(/\bs(?:h|c|ch)?l[aeiou]+c?k[aeiou]*(?:s|rs|r)?\b/gi, w => /^(?:slack|slacks|slick|sleek|slicker|slicks)$/i.test(w) ? w : 'shlokas');
   t = t.replace(/\b(?:osha|ocho|oshow|oh ?show|oso|asho|osh oh)\b/gi, 'Osho').replace(/\b(?:geetha|gitah|keeta|guitar) (?=darshan)/gi, 'Geeta ').replace(/\b(?:sloka|shlok|shloker|schloker|schloka|shlocker|slowka|sholka)s?\b/gi, 'shlokas').replace(/\bu ?tube\b/gi, 'YouTube');
   if (t.trim().split(/\s+/).length <= 4) t = t.replace(/^\W*(?:paws|paz|pass|pons|pores|pours|pose|pas|paus|pawse|cause)\b/i, 'pause').replace(/^\W*(?:resumed|rezoom|the zoom)\b/i, 'resume').replace(/^\W*(?:plate|played|clay|pray)\b/i, 'play').replace(/^\W*(?:speed app|speeder|speed of)\b/i, 'speed up').replace(/^\W*(?:slowed|slow) (?:town|done)\b/i, 'slow down');
   return t;
@@ -287,23 +312,24 @@ function named(t) {
   for (const s of SCR) { const b = bySound(s[0]), up = !!s[4]; let how = core === s[0] ? 1 : b.length < 4 || a.length < 3 ? (b === a && (tail || !up) ? .9 : 0) : Math.max(alike(a, b), tail ? 0 : alike(a, b + (up ? 'pnst' : 'kt'))); if (tail && up !== upa.test(key)) how *= .8; if (Math.min(a.length, b.length) < 5 && !tail && a !== b) how = Math.min(how, .7); if (!top || how > top.how) top = { s, how }; }
   return top.how >= .55 ? out(top.s, top.how) : null;
 }
-/** A book whose title sounds like what was heard, when no title matches by its letters. */
-function soundsLike(q) {
-  const w = norm(q).filter(x => !FILL.has(x)).map(bySound).filter(x => x.length > 1); if (!w.length || w.join('').length < 4) return null; let top = null;
-  for (const b of books) { const t = norm(b.title).map(bySound).filter(x => x.length > 1); if (!t.length) continue; const all = alike(w.join(''), t.slice(0, w.length + 1).join('')), each = w.reduce((a, x) => a + Math.max(0, ...t.map(y => alike(x, y))), 0) / w.length, how = Math.max(all, w.length > 1 ? each : each * .85); if (!top || how > top.how) top = { b, how }; }
-  return top && top.how >= .68 ? top : null;
-}
 /** True when a line that was heard makes sense as a command here. The listener offers several guesses. */
 function sure(t) { t = mend(t.trim()); const r = rule(t); return /^(?:next|previous|save|explain|read|play|recite) (?:this |the )?(?:verse|shlokas?)\W*$/i.test(t) || !!(r && !['play', 'find', 'voice'].includes(r.do)) || named(t)?.how >= .75 || !!(r?.do === 'play' && best(r.q, .75)); }
 async function openScripture(x, o) {
   const [, name, scripture, key, up] = x.s; $('player').hidden = true; go('shlok'); await Shl.has(''); const E = Shl.E, mine = () => E.shlokas.filter(s => s.scripture === scripture && (!up || s.ref.startsWith(up + ' '))), num = s => (s.ref.match(/[\d.]+$/) || [''])[0], [ch, no] = x.n;
   const pick = l => { const w = ch ? no ? `${ch}.${no}` : `${ch}` : ''; return w ? l.find(s => num(s) === w) || (!no && l.find(s => num(s).startsWith(w + '.'))) : l.find(s => !E.state.masteredIds?.includes?.(s.id)) || l[0]; };
-  const show = () => { const s = pick(mine()); if (!s) return { text: ch ? `I could not find that verse in ${name}.` : `${name} is not on this device yet.` }; Shl.show(s.id); if (/^(?:read|play|recite|chant|start)$/.test(x.verb)) { Shl.hold(); return { text: `${name} ${num(s)}.`, go: true }; } return { text: `${name} ${num(s)}.`, keep: false }; };
-  if (key === 'gita_all' && ch) { if (await Shl.gita(ch, no || 1)) return /^(?:open|opened|show|go|take)/.test(x.verb) ? { text: `${name} ${ch}.${no || 1}.`, keep: false } : (Shl.hold(), { text: '', go: true }); return { text: 'That verse is not on this device yet.' }; }
+  const show = () => { const s = pick(mine()); if (!s) return { text: ch ? `I could not find that verse in ${name}.` : `${name} is not on this device yet.` }; Shl.show(s.id); if (/^(?:read|play|recite|chant|start)$/.test(x.verb)) { Shl.hold(true); return { text: `${name} ${num(s)}.`, go: true }; } return { text: `${name} ${num(s)}.`, keep: false }; };
+  if (key === 'gita_all' && ch) { if (await Shl.gita(ch, no || 1)) return /^(?:open|opened|show|go|take)/.test(x.verb) ? { text: `${name} ${ch}.${no || 1}.`, keep: false } : (Shl.hold(true), { text: '', go: true }); return { text: 'That verse is not on this device yet.' }; }
   const r = show(), few = mine().length < (up ? 8 : 25); if (!few) return r; if (!navigator.onLine) return { text: `${mine().length ? 'Only a few verses' : 'No verses'} of ${name} are on this device. Connect to the internet once to get the rest.`, keep: false };
+  if (r.go && mine().length) { const c = E.catalog.find(c => c.key === key); Promise.resolve(c?.download()).catch(() => { }); return r; }
   return choose(`${mine().length ? 'Only a few verses' : 'No verses'} of ${name} are on this device. Shall I download the rest?`, async () => { o.note(`Getting ${name}...`); const c = E.catalog.find(c => c.key === key); await c.download(); return show().text ? { ...show(), text: `${name} is ready.` } : { text: 'It could not be downloaded now. Try again later.' }; }, () => r.go ? r : { text: 'Okay.', keep: false }, o);
 }
 /** Asks a yes or no question, by voice and with two buttons. */
+/** Android locks the chosen folder whenever the page has been closed. Only a tap can open it, so this asks for one and then plays. */
+const clean1 = n => n.replace(/\(.*?\)|[_|]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 9).join(' ');
+function shutAway(c, o, k) {
+  const b1 = el('button', { type: 'button', className: 'pri', textContent: 'Open my library', onclick: async () => { if (!await unlock()) return; o.hits.textContent = ''; const b = k && books.find(b => b.key === k.b.key); if (b) { await openBook(b, k.i, undefined, true); $('tkSay').textContent = `Playing ${split(b)[0]}.`; } else Talk.run('play ' + c.q, true); } });
+  o.hits.replaceChildren(el('div', { className: 'row' }, b1)); return { text: k ? `${split(k.b)[0]} is in your folder, but Android has locked the folder. Tap Open my library and it will play.` : 'Android has locked your book folder since the page was closed. Tap Open my library, then I can play your books.', keep: false };
+}
 function choose(text, yes, no, o) {
   asking = { yes: () => { asking = null; o.hits.textContent = ''; return yes(); }, no: () => { asking = null; o.hits.textContent = ''; return no(); } };
   o.hits.replaceChildren(el('div', { className: 'row' }, ...['Yes', 'No'].map((t, i) => el('button', { type: 'button', className: i ? '' : 'pri', textContent: t, onclick: () => { Talk.hush(); Talk.run(t, true); } })))); return { text, more: true };
@@ -314,7 +340,7 @@ async function command(t, o) {
   o.said = t; const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs;
   const x = (!r || ['play', 'goto', 'verse'].includes(r.do)) && !(r?.do === 'play' && /^(?:play|listen|start)/i.test(t) && best(r.q, .75)) && !(r?.do === 'goto' && r.v !== 'shlok') && named(t);
   if (x && x.how >= .75) return openScripture(x, o);
-  if (x && o.talk && r?.do !== 'goto' && !(r?.do === 'play' && best(r.q, .75)) && (x.how >= .65 || /^(?:open|show|go|take)/.test(x.verb))) return choose(`Did you mean ${x.s[1]}?`, () => { store('heardAs', { ...load('heardAs', {}), [x.key]: x.s[1] }); return openScripture(x, o); }, () => r ? act(r, o) : { text: 'Okay. Please say it again.', more: true }, o); if (r && !(r.do === 'play' && !best(r.q) && !byOsho(r.q) && !r.online && await AI.ready() && r.q.split(' ').length > 6)) return act(r, o);
+  if (x && o.talk && r?.do !== 'goto' && !(r?.do === 'play' && best(r.q, .75)) && (x.how >= .65 || /^(?:open|show|go|take)/.test(x.verb))) return x.verb === 'play' && x.how < .75 ? act(r, o) : choose(`Did you mean ${x.s[1]}?`, () => { store('heardAs', { ...load('heardAs', {}), [x.key]: x.s[1] }); return openScripture(x, o); }, () => r ? act(r, o) : { text: 'Okay. Please say it again.', more: true }, o); if (r && !(r.do === 'play' && !best(r.q) && !byOsho(r.q) && !r.online && await AI.ready() && r.q.split(' ').length > 6)) return act(r, o);
   if (!r && !o.talk && t.split(/\s+/).length < 5 && !/\?$/.test(t)) { draw(); return act({ do: 'find', q: t }, o); } // plain title or author: library above, free books below
   if (o.talk ? !await AI.ready() : !await AI.ensure(o.note)) { if (o.talk) { const b = best(t, .75) || byOsho(t); if (b) return act({ do: 'play', b }, o); if (navigator.onLine && /^(?:who|what|when|where|why|how|tell me about|क्या|कौन)\b/i.test(t)) return act({ do: 'google', q: t.replace(/^(?:who|what) (?:is|was|are|were) |^tell me about |\?$/gi, '') }, o); return { text: 'I know commands like play, pause, faster, find, Google and related scriptures. For open questions, set up the offline AI in my settings, or connect the laptop.' }; } return act({ do: 'find', q: r?.q || t }, o); }
   o.note('Thinking...');

@@ -109,7 +109,7 @@ const Talk = (() => {
   function quiet() { if (asking) { if (missed !== asking) { missed = asking; return listen(); } return rest(); } reply('I did not hear anything. Tap the microphone and try again.'); rest(); }
   function rest() { mode = 'idle'; clearTimeout(cmdT); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); else if (!mic && !rec && !document.hidden && navigator.userActivation?.hasBeenActive) ears().then(() => { if (mode === 'idle' && !busy) state(`Say "${set.words.split(',')[0].trim()}"`); lit(); }, () => { }); lit(); }
   /** While it waits for the phrase the screen stays on, because a phone stops listening when the screen goes off. */
-  let bulb = null, asked1 = false;
+  let bulb = null, asked1 = false, asked2 = false;
   async function lit() { const on = set.wake && !!(mic || rec) && !document.hidden; $('bTalk')?.classList.toggle('ear', on); try { if (on && (!bulb || bulb.released)) bulb = await navigator.wakeLock?.request('screen'); else if (!on && bulb) { bulb.release(); bulb = null; } } catch { } }
   /** Everything the wake phrase needs: the small listener on this device (once), then the microphone. */
   async function wakeUp(tell = reply) {
@@ -125,6 +125,8 @@ const Talk = (() => {
     if (my !== turn) return; reply(r.text || ''); let resume = !r.more && (r.go || (r.keep !== false && was && cur === at));
     heldBook = !!r.more && was; if (r.text && set.speak && loud && !(r.go && !near())) { state('Speaking...'); await speakOut(r.text); if (my !== turn) return; }
     if (resume) again();
+    // Says so when the sound did not start, and offers one tap, which browsers always accept.
+    if (r.go) setTimeout(() => { if (my !== turn || live() || busy || !(Shl.held || cur?.ready)) return; reply('The sound did not start. Tap Play once.'); $('tkHits').replaceChildren(btn('Play', () => { again(); $('tkHits').textContent = ''; reply(''); }, true)); }, 2500);
     busy = false; deaf(false); if (r.more && loud && (mic || rec || fast())) listen(); else rest(); if (rec?.loop) try { rec.start(); } catch { }
     return r;
   }
@@ -151,7 +153,7 @@ const Talk = (() => {
   /* ---- panel ---- */
   const TRYS = ['Play Osho Geeta Darshan', 'Search YouTube for Meditations by Marcus Aurelius', 'Find me the book Siddhartha', 'What did he just say?', 'Which scriptures are related to this?', 'Google this phrase', 'Speed up', 'Go back 2 minutes', 'Sleep in 30 minutes'];
   function open() { show(); if (set.wake && !near() && !Ear.offline(set.lang) && !asked1) wakeUp().then(rest, e => reply(e.message)); if (!gFrame) setTimeout(() => verses().catch(() => { }), 600); if (!$('tkSay').textContent && !busy) { reply('What would you like to hear?'); $('tkHits').replaceChildren(el('div', { className: 'chips' }, ...TRYS.filter(t => mine() || !/YouTube/.test(t)).map(t => el('button', { type: 'button', textContent: t, onclick: () => run(t, true) })))); } if (mode !== 'ask' && !busy) rest(); Lap.connect().then(ok => { if (!ok && !PC && AI.saved()) setTimeout(() => AI.warm(), 1500); if (ok && Lap.info.talk && !warm) { warm = true; Lap.call('api/hear', { body: new Blob([new Int16Array(16000)]), type: 'application/octet-stream', wait: 90000 }).catch(() => { }); if (set.voice === 'studio') Lap.call('api/speak', { body: { text: 'Hello there.' }, raw: true, wait: 90000 }).catch(() => { }); } }); }
-  async function tap() { if (busy) { hush(); rest(); return; } if (mode === 'ask') return rest(); try { if (!fast()) await ears(); if (live()) { heldBook = true; halt(); } listen(); } catch (e) { reply(e.message); } }
+  async function tap() { if (locked.length && !asked2) { asked2 = true; await unlock(); } if (busy) { hush(); rest(); return; } if (mode === 'ask') return rest(); try { if (!fast()) await ears(); if (live()) { heldBook = true; halt(); } listen(); } catch (e) { reply(e.message); } }
   function opts() {
     const o = $('tkOpts'); if (!o.hidden) { o.hidden = true; return; } o.hidden = false; const n = near(), check = (k, t, f) => el('label', {}, el('input', { type: 'checkbox', checked: set[k], onchange: async e => { keepSet({ [k]: e.target.checked }); await f?.(e.target); } }), t);
     const pick = (k, t, l) => { const s = el('select', { onchange: () => { keepSet({ [k]: s.value }); if (rec) { closeMic(); if (set.wake) ears().catch(() => { }); } } }, ...l.map(([v, x]) => el('option', { value: v, textContent: x }))); s.value = set[k]; if (s.selectedIndex < 0) s.selectedIndex = 0; return el('label', {}, t, s); };
