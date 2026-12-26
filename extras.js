@@ -261,7 +261,7 @@ async function act(c, o) {
 async function streamBook1(d, o) { await streamBook(d); if (o.talk) { stop(); tick(); } }
 /** Understands one request, typed or spoken, and carries it out. */
 /** Small mishearings of the listener on this device, put right before a command is read. */
-function mend(t) {
+function mend(t) { t = t.replace(/\bs(?:h|c|ch)?l[aeiou]+c?k[aeiou]*(?:s|rs|r)?\b/gi, w => /^(?:slack|slacks|slick|sleek|slicker|slicks)$/i.test(w) ? w : 'shlokas');
   t = t.replace(/\b(?:osha|ocho|oshow|oh ?show|oso|asho|osh oh)\b/gi, 'Osho').replace(/\b(?:geetha|gitah|keeta|guitar) (?=darshan)/gi, 'Geeta ').replace(/\b(?:sloka|shlok|shloker|schloker|schloka|shlocker|slowka|sholka)s?\b/gi, 'shlokas').replace(/\bu ?tube\b/gi, 'YouTube');
   if (t.trim().split(/\s+/).length <= 4) t = t.replace(/^\W*(?:paws|paz|pass|pons|pores|pours|pose|pas|paus|pawse|cause)\b/i, 'pause').replace(/^\W*(?:resumed|rezoom|the zoom)\b/i, 'resume').replace(/^\W*(?:plate|played|clay|pray)\b/i, 'play').replace(/^\W*(?:speed app|speeder|speed of)\b/i, 'speed up').replace(/^\W*(?:slowed|slow) (?:town|done)\b/i, 'slow down');
   return t;
