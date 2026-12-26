@@ -126,12 +126,12 @@ const Local = (() => {
     jobs = jobs.filter(j => j.name !== name || j === active); if (active?.name !== name) jobs.push({ name, parts, dir, voice: Natural.voice, on: true, state: 'waiting' }); await keepJobs(); paint(); go1(); return { name, hours: ss.reduce((a, s) => a + s.t.length, 0) / 15.5 / 3600 };
   }
   /** The choices window for making an audiobook without the laptop. */
-  async function ask(b) {
+  async function ask(b, to) {
     const d = $('mk'); let ss; try { ss = await bookText(b); } catch (e) { return say(e.message); } if (!ss.length) return say('This book has no text to read');
     const from = langOf(b.title, ss.slice(0, 300).map(s => s.t).join(' ')), sel = $('mkLang'), n = { en: 'English', hi: 'Hindi' }, other = from === 'en' ? 'hi' : 'en'; if (!n[from]) return say('This device can make audiobooks in English and Hindi. Other languages need the laptop.');
     sel.replaceChildren(...(b.kind === 'text' ? [el('option', { value: from, textContent: n[from] + ' (original)' })] : []), el('option', { value: other, textContent: 'Translate to ' + n[other] })); $('mkName').textContent = b.title;
     const mins = ss.reduce((a, s) => a + s.t.length, 0) / 15.5 / 60, paint = () => { $('mkGo').disabled = false; $('mkInfo').textContent = `This book is already in ${n[from]}. Made on this device with the natural voice, about ${mins < 90 ? Math.max(1, Math.round(mins)) + ' minutes' : (mins / 60).toFixed(1) + ' hours'} long. Keep this page open and the charger in. You can pause and continue.` + (sel.value !== from ? ' The translation is simple and can contain mistakes. The laptop translates better.' : ''); };
-    $('mkTry').checked = false; sel.onchange = paint; paint(); d.showModal(); $('mkGo').onclick = async () => { d.close(); try { await start(b, { to: sel.value, first: $('mkTry').checked }); say('Started. Progress is on the main page.'); } catch (e) { say(e.message); } };
+    if (to && [...sel.options].some(o => o.value === to)) sel.value = to; $('mkTry').checked = false; sel.onchange = paint; paint(); d.showModal(); $('mkGo').onclick = async () => { d.close(); try { await start(b, { to: sel.value, first: $('mkTry').checked }); say('Started. Progress is on the main page.'); } catch (e) { say(e.message); } };
   }
   /** The words spoken just before now, understood on this device. */
   async function moment(note = say) {

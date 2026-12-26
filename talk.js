@@ -135,7 +135,7 @@ const Talk = (() => {
   const show = () => { $('tk').hidden = false; }, reply = t => { $('tkSay').textContent = t; };
   async function run(text, loud) {
     busy = true; clearTimeout(cmdT); deaf(true); const my = ++turn; show(); $('tkYou').textContent = `"${text}"`; reply(''); $('tkHits').textContent = ''; state('Thinking...'); const was = heldBook || live(), at = cur; halt();
-    const t0 = Date.now(), wait = ended ? t0 - ended : 0; let r; try { r = await command(text, { talk: true, was, hits: $('tkHits'), note: reply }); } catch (e) { r = { text: e.message, dio: true }; } if (set.who === 'diogenes' && loud) r.text = Dio.flavour(r.text || '', r);
+    const t0 = Date.now(), wait = ended ? t0 - ended : 0; let r; try { r = await command(text, { talk: true, was, hits: $('tkHits'), note: reply }); } catch (e) { r = { text: e.message, dio: true }; } if (set.who === 'diogenes' && loud) r.text = Dio.flavour(r.text || '', r, text);
     if (loud && from) log({ heard: text, ms: wait, act: Date.now() - t0, note: (r.text || '').slice(0, 60) }); ended = 0; from = '';
     if (my !== turn) return; reply(r.text || ''); let resume = !r.more && (r.go || (r.keep !== false && was && cur === at));
     heldBook = !!r.more && was; if (r.text && set.speak && loud && !(r.go && !near())) { state('Speaking...'); await speakOut(r.text); if (my !== turn) return; }
@@ -193,7 +193,7 @@ const Talk = (() => {
     if (set.wake) addEventListener('click', () => setTimeout(() => { if (set.wake && !mic && !rec && mode === 'idle' && !busy) ears().then(rest, () => { }); }, 500), { once: true, capture: true });
   }
   /** Says something the assistant was not asked just now, such as a finished book. */
-  async function tell(t) { if (set.who === 'diogenes') t = Dio.flavour(t, {}, .8); say(t); if (busy || mode !== 'idle' || $('tk').hidden) return; reply(t); if (!set.speak) return; const was = live(); halt(); busy = true; deaf(true); const my = ++turn; await speakOut(t); if (my !== turn) return; busy = false; deaf(false); if (was) again(); rest(); }
+  async function tell(t) { if (set.who === 'diogenes') t = Dio.flavour(t); say(t); if (busy || mode !== 'idle' || $('tk').hidden) return; reply(t); if (!set.speak) return; const was = live(); halt(); busy = true; deaf(true); const my = ++turn; await speakOut(t); if (my !== turn) return; busy = false; deaf(false); if (was) again(); rest(); }
   setTimeout(setup);
   return { get dio() { return set.who === 'diogenes'; }, open, run, tell, woke, ears, hush, tap: null, get set() { return set; }, change: keepSet, get mode() { return mode; } };
 })();
