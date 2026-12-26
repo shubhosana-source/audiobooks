@@ -245,8 +245,11 @@ async function act(c, o) {
     case 'play': {
       if (c.b) return play(c.b, undefined, c.say ? c.say + ' ' : ''); const osho = /osho|ओशो/i.test(c.q) || c.online, b = (!osho || !c.online) && best(c.q, osho ? .75 : .6), t = byOsho(c.q.replace(/ओशो/, 'osho'));
       if (b && !(osho && t)) return play(b); if (t && (osho || norm(c.q).filter(x => !FILL.has(x)).length > 1 || !b)) return play(t); if (b) return play(b);
-      note(`"${c.q}" is not in your library. Looking online...`); const r = (await findOnline(subject(c.q))).filter(d => d.kind === 'audio' || !o.talk); paintFound(r, hits);
+      const online = async () => { note(`"${c.q}" is not in your library. Looking online...`); const r = (await findOnline(subject(c.q))).filter(d => d.kind === 'audio' || !o.talk); paintFound(r, hits);
       const a = r.find(d => d.kind === 'audio'); if (a) { note('Found it. Starting...'); $('tk').hidden || 0; await streamBook1(a, o); return { text: `Playing ${a.title}, a free LibriVox recording.`, go: o.talk }; } return { text: `I found no free recording of ${c.q}.${r.length ? ' These ebooks may fit.' : ''}` };
+      };
+      const near = !osho && o.talk && soundsLike(c.q); if (near) return near.how >= .85 ? play(near.b) : choose(`Did you mean ${split(near.b)[0]}?`, () => play(near.b), () => online(), o);
+      return online();
     }
     case 'hunt': { const l = await hunt(c.q, c.where || '', c.kind || '', note); return offer(l, o); }
     case 'voice': { const b = THIS.test(c.q) || /^(?:this|it)\b/i.test(c.q) ? cur?.b : books.find(b => b.kind === 'text' && b === bestOf(c.q, books.filter(x => x.kind === 'text'))); if (!b) return act({ do: 'hunt', q: c.q, kind: 'text' }, o); if (b.kind !== 'text') return { text: 'That is already an audiobook.' }; asking = { yes: async () => { asking = null; const j = await voiceBook(b); return { text: `It is in line${Lap.info ? ' on the laptop, and you can follow it under Create' : ' on this device, and you can follow it on the main page'}. The audiobook will be about ${j.hours < 1 ? Math.max(1, Math.round(j.hours * 60)) + ' minutes' : j.hours.toFixed(1) + ' hours'} long. ${Lap.info ? 'Keep the laptop on.' : 'Keep this page open.'}` }; }, no: () => { asking = null; return { text: 'Okay, leaving it.' }; } }; return { text: `Shall I make ${split(b)[0]} into an audiobook?`, more: true }; }
@@ -282,6 +285,12 @@ function named(t) {
   if (core.length > 24 || /^(?:settings?|menu|page|home)$/.test(core)) return null; const a = bySound(core); let top = null;
   for (const s of SCR) { const b = bySound(s[0]), up = !!s[4]; let how = core === s[0] ? 1 : b.length < 4 || a.length < 3 ? (b === a && (tail || !up) ? .9 : 0) : Math.max(alike(a, b), tail ? 0 : alike(a, b + (up ? 'pnst' : 'kt'))); if (tail && up !== upa.test(key)) how *= .8; if (Math.min(a.length, b.length) < 5 && !tail && a !== b) how = Math.min(how, .7); if (!top || how > top.how) top = { s, how }; }
   return top.how >= .55 ? out(top.s, top.how) : null;
+}
+/** A book whose title sounds like what was heard, when no title matches by its letters. */
+function soundsLike(q) {
+  const w = norm(q).filter(x => !FILL.has(x)).map(bySound).filter(x => x.length > 1); if (!w.length || w.join('').length < 4) return null; let top = null;
+  for (const b of books) { const t = norm(b.title).map(bySound).filter(x => x.length > 1); if (!t.length) continue; const all = alike(w.join(''), t.slice(0, w.length + 1).join('')), each = w.reduce((a, x) => a + Math.max(0, ...t.map(y => alike(x, y))), 0) / w.length, how = Math.max(all, w.length > 1 ? each : each * .85); if (!top || how > top.how) top = { b, how }; }
+  return top && top.how >= .68 ? top : null;
 }
 /** True when a line that was heard makes sense as a command here. The listener offers several guesses. */
 function sure(t) { t = mend(t.trim()); const r = rule(t); return /^(?:next|previous|save|explain|read|play|recite) (?:this |the )?(?:verse|shlokas?)\W*$/i.test(t) || !!(r && !['play', 'find', 'voice'].includes(r.do)) || named(t)?.how >= .75 || !!(r?.do === 'play' && best(r.q, .75)); }
@@ -347,7 +356,9 @@ addEventListener('hashchange', route);
   PC = await (k ? fetch('api/hello').then(r => r.ok ? r.json() : null, () => null) : PCINFO) || false;
   $('lapPhone').hidden = !!PC; $('lapPc').hidden = !PC || PC.remote; $('lapBox').hidden = !!(PC && PC.remote);
   if (PC) { $('bFolder').hidden = true; $('tScan').hidden = !PC.ocr; watch(); if (!PC.remote) Lap.call('api/link').then(paintLink).catch(() => { }); }
-  else { try { dirs = await idb('kv', 'readonly', s => s.get('dirs')) || []; const old = !dirs.length && await idb('kv', 'readonly', s => s.get('dir')); if (old) dirs = [old]; } catch { } if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { }); paintLap(); }
+  else { try { dirs = await idb('kv', 'readonly', s => s.get('dirs')) || []; const old = !dirs.length && await idb('kv', 'readonly', s => s.get('dir')); if (old) dirs = [old]; } catch { } if ('serviceWorker' in navigator && isSecureContext) { const sw = navigator.serviceWorker, had = !!sw.controller; sw.register('sw.js').then(r => { r.update().catch(() => { }); document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => { }); }); }).catch(() => { });
+    // A new version starts by itself when nothing is playing or being said.
+    if (had) sw.addEventListener('controllerchange', () => { const go = () => { if (playing() || Shl.on || Talk.mode !== 'idle' || !$('tk').hidden || !$('player').hidden || document.activeElement?.matches('input,textarea')) return setTimeout(go, 5000); location.reload(); }; go(); }); } paintLap(); }
   ytSetup(); try { await refresh(); } catch (e) { say('Could not load the library: ' + e.message); }
   await route(); if (!PC && Lap.cfg) (load('pending', []).length ? sync() : Lap.connect());
 })();

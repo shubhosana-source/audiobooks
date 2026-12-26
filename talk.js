@@ -45,9 +45,10 @@ const Talk = (() => {
   const live = () => playing() || Shl.on, halt = () => { if (Shl.on) Shl.pause(); if (playing()) { stop(); tick(); } }, again = () => { if (Shl.held) Shl.play(); else if (cur?.ready && !playing()) toggle(); };
   function closeMic() { mic?.stream.getTracks().forEach(t => t.stop()); mic?.c.close(); mic = null; const r = rec; rec = null; r?.abort(); }
   const deaf = on => mic?.n.port.postMessage(on);
+  let lag = 0;
   async function utter(buf) {
-    if (busy) return; if (mode !== 'ask' && !set.wake) return; const asking = mode === 'ask'; if (asking) state('Understanding...');
-    try { if (!near()) { const f = Float32Array.from(new Int16Array(buf), x => x / 32768); return await heard(await Ear.hear(f.slice(-16000 * 29), set.lang)); } const j = await Lap.call('api/hear', { body: new Blob([buf]), type: 'application/octet-stream', wait: 60000, head: { 'X-Lang': set.lang, 'X-Hot': encodeURIComponent(set.words) } }); await heard(j.text); }
+    if (busy) return; if (mode === 'ask' && rec) return; if (mode !== 'ask' && !set.wake) return; const asking = mode === 'ask'; if (asking) state('Understanding...');
+    try { if (!near()) { const f = Float32Array.from(new Int16Array(buf), x => x / 32768); from = Ear.saved('cmd') && set.lang !== 'hi' ? 'Quick offline' : 'Old offline'; ended = Date.now(); const t = await Ear.hear(f.slice(-16000 * 29), set.lang); lag = Date.now() - ended; if (t && mode !== 'ask' && woke(t) === null && /^\W*(?:h[aei]|wake)/i.test(t)) log({ heard: t, ms: lag, note: 'not the wake phrase' }); return await heard(t); } const j = await Lap.call('api/hear', { body: new Blob([buf]), type: 'application/octet-stream', wait: 60000, head: { 'X-Lang': set.lang, 'X-Hot': encodeURIComponent(set.words) } }); await heard(j.text); }
     catch (e) { if (asking) { reply(e.message); rest(); } }
   }
   /** Without the laptop: the browser's own speech service. */
@@ -62,20 +63,34 @@ const Talk = (() => {
   /** With internet, Chrome's own listening is much quicker and knows more names than the small listener on this device. */
   let slow = false; addEventListener('online', () => slow = false);
   const fast = () => !near() && set.ears !== 'device' && !slow && navigator.onLine && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
-  function hearOnce() {
-    closeMic(); const r = rec = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); let got = false; r.lang = set.lang === 'hi' ? 'hi-IN' : 'en-IN'; r.interimResults = true; r.maxAlternatives = 5;
+  /** What was heard, by which listener and how quickly: shown in the settings, kept only on this device. */
+  let from = '', began = 0, ended = 0; const LOG = load('heardLog', []);
+  function log(o) { LOG.unshift({ at: new Date().toTimeString().slice(0, 8), by: from, ...o }); LOG.length = Math.min(LOG.length, 12); store('heardLog', LOG); }
+  /* Android's Chrome often calls an unfinished guess "final", with a confidence of 0. So a guess is used only once it
+     has stopped changing: soon when it already makes sense as a command, a little later otherwise. */
+  function hearOnce(again) {
+    const open = !!mic; closeMic(); const r = rec = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); let done = false, best = [], calm, seen = ''; r.lang = set.lang === 'hi' ? 'hi-IN' : 'en-IN'; r.interimResults = true; r.maxAlternatives = 5;
+    from = 'Google'; const use = () => { if (done || !best.length) return; done = true; clearTimeout(calm); if (rec === r) rec = null; try { r.stop(); } catch { } heard(best.find(sure) || best[0]); };
     r.onspeechstart = () => clearTimeout(cmdT);
-    r.onresult = e => { if (rec !== r || got) return; clearTimeout(cmdT); const x = e.results[e.results.length - 1]; $('tkYou').textContent = `"${x[0].transcript}"`; if (!x.isFinal) return; got = true; rec = null; const l = [...x].map(a => a.transcript); heard(l.find(sure) || l[0]); };
-    r.onerror = e => { if (rec !== r) return; if (/^(?:not-allowed|audio-capture)$/.test(e.error)) { rec = null; reply('The microphone is blocked. Allow it for this page, then try again.'); rest(); } else if (/^(?:network|service-not-allowed|language-not-supported)$/.test(e.error)) { rec = null; slow = true; if (!Ear.offline(set.lang)) { reply('Listening needs internet, or the private listening in my settings.'); rest(); } else ears().then(() => { reply('Please say that again.'); listen(); }, x => { reply(x.message); rest(); }); } };
-    r.onend = () => { if (rec !== r) return; rec = null; if (!got && mode === 'ask' && !busy) { reply('I did not hear anything. Tap the microphone and try again.'); rest(); } };
-    r.start();
+    r.onresult = e => {
+      if (rec !== r || done) return; clearTimeout(cmdT); const x = e.results[e.results.length - 1], t = x[0].transcript.trim(); if (!t) return; best = [...x].map(a => a.transcript.trim()); if (t !== seen) { seen = t; ended = Date.now(); $('tkYou').textContent = `"${t}"`; clearTimeout(calm); calm = setTimeout(use, best.some(sure) ? 900 : 2200); }
+      if (x.isFinal && x[0].confidence > 0) use();
+    };
+    r.onerror = e => {
+      if (rec !== r || done) return; if (e.error === 'audio-capture' && !again) { rec = null; setTimeout(() => mode === 'ask' && !busy && hearOnce(true), 500); return; }
+      if (/^(?:not-allowed|audio-capture)$/.test(e.error)) { rec = null; log({ heard: '', note: e.error }); reply('The microphone is blocked or used by another app. Allow it for this page, then try again.'); rest(); }
+      else if (/^(?:network|service-not-allowed|language-not-supported)$/.test(e.error)) { rec = null; slow = true; log({ heard: '', note: e.error }); if (!Ear.offline(set.lang)) { reply('Listening needs internet, or the quick offline listening in my settings.'); rest(); } else ears().then(() => { reply('Please say that again.'); listen(); }, x => { reply(x.message); rest(); }); }
+    };
+    r.onend = () => { if (done) return; if (best.length) return use(); if (rec !== r) return; rec = null; if (mode === 'ask' && !busy) { log({ heard: '', note: 'heard nothing' }); reply('I did not hear anything. Tap the microphone and try again.'); rest(); } };
+    // A phone needs a moment to hand the microphone over when the wake phrase was using it.
+    const go = () => { if (rec === r) { began = Date.now(); r.start(); } }; open ? setTimeout(go, 300) : go();
   }
   async function ears(stream) { if (!PC && !Lap.info && Lap.cfg) await Lap.connect(); if (near() || stream || Ear.offline(set.lang)) { if (!near()) { const k = set.lang === 'hi' ? 'hear-hi' : Ear.saved('cmd') || !Ear.offline(set.lang) ? 'cmd' : 'hear'; if (k === 'hear' && navigator.onLine && !load('cmdAsked', 0)) { store('cmdAsked', 1); if (await Ear.ensure('cmd').catch(() => false)) say('Quick offline listening is ready'); } else Ear.ensure(k).catch(() => { }); } await openMic(stream); } else browserEars(); }
 
   /* ---- conversation ---- */
   async function heard(text) {
     text = (text || '').trim(); if (!text || busy) return;
-    if (mode !== 'ask') { const ask = woke(text); if (ask === null) return; show(); if (!heldBook && live()) { heldBook = true; halt(); } if (ask.length < 3) { chime(); return listen(); } text = ask; }
+    if (mode !== 'ask') { const ask = woke(text); if (ask === null) return; show(); if (!heldBook && live()) { heldBook = true; halt(); } if (ask.length < 3) { chime(); return listen(); } if (!sure(ask) && fast()) { log({ heard: text, ms: lag, note: 'asked again with Google' }); $('tkYou').textContent = ''; reply('Yes? Please say it once more.'); chime(); return listen(); } text = ask; }
     else { const w = woke(text); if (w !== null) { if (w.length < 3) return listen(); text = w; } }
     await run(text, true);
   }
@@ -85,7 +100,8 @@ const Talk = (() => {
   const show = () => { $('tk').hidden = false; }, reply = t => { $('tkSay').textContent = t; };
   async function run(text, loud) {
     busy = true; clearTimeout(cmdT); deaf(true); const my = ++turn; show(); $('tkYou').textContent = `"${text}"`; reply(''); $('tkHits').textContent = ''; state('Thinking...'); const was = heldBook || live(), at = cur; halt();
-    let r; try { r = await command(text, { talk: true, was, hits: $('tkHits'), note: reply }); } catch (e) { r = { text: e.message }; }
+    const t0 = Date.now(), wait = ended ? t0 - ended : 0; let r; try { r = await command(text, { talk: true, was, hits: $('tkHits'), note: reply }); } catch (e) { r = { text: e.message }; }
+    if (loud && from) log({ heard: text, ms: wait, act: Date.now() - t0, note: (r.text || '').slice(0, 60) }); ended = 0; from = '';
     if (my !== turn) return; reply(r.text || ''); let resume = !r.more && (r.go || (r.keep !== false && was && cur === at));
     heldBook = !!r.more && was; if (r.text && set.speak && loud && !(r.go && !near())) { state('Speaking...'); await speakOut(r.text); if (my !== turn) return; }
     if (resume) again();
@@ -124,7 +140,11 @@ const Talk = (() => {
     o.replaceChildren(check('wake', 'Wake up when I say the phrase', async b => { try { if (set.wake) await ears(); rest(); } catch (e) { b.checked = false; keepSet({ wake: false }); reply(e.message); } }), el('div', {}, el('p', { textContent: 'Wake phrases. Tap to turn one on or off.' }), chips()), el('label', {}, 'Your own phrases, separated by commas', w), pick('voice', 'Voice', [...mine() ? [['studio', `${n?.talk || 'Deadpool'} from Voice Studio (needs the laptop)`]] : [], ['quick', 'Device voice, answers fastest'], ['natural', 'Natural voice, slower to start']]), pick('lang', 'I speak', [['en', 'English'], ['hi', 'Hindi']]), n ? '' : pick('ears', 'Listening', [['fast', 'Fastest. Uses Google when online'], ['device', 'Private. Only on this device, slower']]), check('speak', 'Answer out loud'),
       n || AI.saved() ? '' : btn('Set up the offline AI for open questions', async e => { try { if (await AI.ensure(t => e.target.textContent = t)) { opts(); opts(); say('The offline AI is ready'); } } catch (x) { say(x.message); } }),
       n || Ear.saved('cmd') ? '' : btn('Set up quick offline listening', async e => { try { if (await Ear.ensure('cmd', t => e.target.textContent = t)) { closeMic(); opts(); opts(); say('Quick offline listening is ready'); } } catch (x) { say(x.message); } }),
-      el('p', { className: 'dim', textContent: (n ? 'Your voice is understood on your own laptop and goes nowhere else.' : set.ears === 'device' && Ear.offline(set.lang) ? 'Your voice is understood on this device and goes nowhere else.' : Ear.offline(set.lang) ? 'The wake phrase is always understood on this device. When you tap the microphone with internet on, this browser sends what you say to its maker, for example Google in Chrome. Without internet everything stays here.' : 'Without the laptop, this browser sends your voice to its maker to understand it, for example Google in Chrome.') + ' The wake phrase works only while this page is open on the screen.' }));
+      logBox(), el('p', { className: 'dim', textContent: (n ? 'Your voice is understood on your own laptop and goes nowhere else.' : set.ears === 'device' && Ear.offline(set.lang) ? 'Your voice is understood on this device and goes nowhere else.' : Ear.offline(set.lang) ? 'The wake phrase is always understood on this device. When you tap the microphone with internet on, this browser sends what you say to its maker, for example Google in Chrome. Without internet everything stays here.' : 'Without the laptop, this browser sends your voice to its maker to understand it, for example Google in Chrome.') + ' The wake phrase works only while this page is open on the screen.' }));
+  }
+  function logBox() {
+    const s = x => (x / 1000).toFixed(1) + ' s', v = el('p', { className: 'dim', textContent: '' }); caches?.keys?.().then(k => v.textContent = `Version ${k.find(x => /^player-v/.test(x))?.slice(8) || '?'}. Quick offline listening: ${Ear.saved('cmd') ? 'ready' : 'not set up'}.`).catch(() => { });
+    return el('details', { className: 'fold' }, el('summary', { textContent: 'What I heard lately' }), v, ...LOG.map(x => el('p', { textContent: `${x.at}  ${x.by || 'Typed'}: "${x.heard}"${x.ms != null ? `, understood in ${s(x.ms)}` : ''}${x.act != null ? `, done in ${s(x.act)}` : ''}${x.note ? '. ' + x.note : ''}` })), LOG.length ? '' : el('p', { className: 'dim', textContent: 'Nothing yet.' }));
   }
   function setup() {
     icon($('tkMic'), 'mic'); icon($('tkSet'), 'more'); icon($('tkX'), 'down'); $('tkMic').onclick = tap; $('tkSet').onclick = opts;
