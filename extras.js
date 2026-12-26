@@ -192,6 +192,10 @@ function fits(x, y) {
   if (x === y) return 1; if (/^\d+$/.test(x) || /^\d+$/.test(y)) return +x === +y ? 1 : 0; const a = fold(x), b = fold(y); if (a === b) return .98; if (x.length > 3 && y.startsWith(x)) return .95; if (x.length < 4 || y.length < 4) return 0;
   const l = alike(a, b), k = bySound(x), n = bySound(y); return Math.max(l >= .7 ? l : 0, k.length > 2 && k === n ? .85 : 0);
 }
+const TONGUES = 'hindi english sanskrit bengali marathi tamil telugu gujarati punjabi urdu kannada malayalam spanish french german italian portuguese russian japanese chinese korean arabic', INLANG = new RegExp(`\\s*(?:\\bin (?:the )?(${TONGUES.replace(/ /g, '|')})(?: language)?|\\b(${TONGUES.replace(/ /g, '|')}) (?:version|translation|audio))\\b`, 'i');
+/** "Seneca in Hindi": the language that was asked for, and the title without it. */
+const inLang = q => { q = q.replace(/\s*(?:हिंदी|हिन्दी) में\s*/, ' in hindi ').trim(); const m = q.match(INLANG); return m ? { lang: (m[1] || m[2]).toLowerCase(), q: q.replace(m[0], ' ').replace(/\s+/g, ' ').trim() } : { q }; };
+const isIn = (b, lang) => { const t = b.title.toLowerCase(), named = TONGUES.split(' ').filter(l => new RegExp(`\\b${l}\\b`).test(t)); return named.length ? named.includes(lang) : /[\u0900-\u097F]/.test(t) || /osho|ओशो/i.test(b.shelf + b.title) && b.online ? lang === 'hindi' : lang === 'english'; };
 /** The book that was asked for, how sure that is (0 to 1), and the part when one was named: "Fountainhead part 3". */
 function pickBook(q, list) {
   let part = 0; const said = q.toLowerCase().replace(/\bvolume\b/g, 'vol').replace(/[a-z]+/g, w => SPELT.indexOf(w) > 0 ? SPELT.indexOf(w) : w).replace(/\b(?:part|chapter|talk|episode|number) (?:number )?0*(\d+)\b/g, (_, n) => { part = +n; return ' '; });
@@ -256,6 +260,7 @@ function rule(t) {
 }
 const RATES = () => [...$('rate').options].map(x => +x.value);
 const byOsho = q => { const l = oshoFind(q); if (!l.length) return null; const hindi = l.filter(b => b.lang === oLang); return (hindi.length ? hindi : l).sort((a, b) => a.title.length - b.title.length)[0]; };
+const left1 = m => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60, p = (n, w) => n ? `${n} ${w}${n > 1 ? 's' : ''}` : ''; return Number.isFinite(m) ? `, ${[p(h, 'hour'), p(r, 'minute')].filter(Boolean).join(' ') || 'under a minute'} left` : ''; };
 /** Runs a command. Answers {text, go: play afterwards, keep: false when the book should stay paused, more: listen again}. */
 /** The first whole sentences of a text, never a sentence cut in half. */
 const wholeBit = (t, n) => { t = String(t).trim(); if (t.length <= n) return t; const c = t.slice(0, n), e = Math.max(...['. ', '? ', '! ', '\u0964 '].map(x => c.lastIndexOf(x))); return e > 40 ? c.slice(0, e + 1) : c.replace(/\s+\S*$/, '') + '...'; };
@@ -277,7 +282,7 @@ async function act(c, o) {
       const s = $('mkLang'), o = c.to && [...s.options].find(o => o.textContent.toLowerCase().includes(c.to.toLowerCase())); if (o) { s.value = o.value; s.onchange(); } return { text: c.to && !o ? 'I cannot translate into that here. Choose from the list.' : `Check it and press Start, and I will put ${split(b)[0]} into ${s.selectedOptions[0].textContent.replace(/^Translate to /, '')}.`, keep: false };
     }
     case 'late': return { text: c.no ? 'All right. I leave it.' : 'Yes to what? My question has gone cold. Ask me again.', dio: 1 };
-    case 'what': { open1(); const b = cur.b; return { text: `${split(b)[0]}${b.parts.length > 1 ? ', ' + b.parts[cur.i].name.split(',')[0] : ''}${b.kind === 'audio' ? `, ${Math.round((au.duration - au.currentTime) / 60)} minutes left` : ''}.` }; }
+    case 'what': { open1(); const b = cur.b; return { text: `${split(b)[0]}${b.parts.length > 1 ? ', ' + b.parts[cur.i].name.split(',')[0] : ''}${b.kind === 'audio' ? left1((au.duration - au.currentTime) / 60) : ''}.` }; }
     case 'said': { note('Listening to that part again...'); const t = await justSaid(); return { text: t }; }
     case 'save': { open1(); if (!cur.b.online) return { text: 'This book is already in your library.' }; await keep(cur.b, cur.b.id ? null : cur.i); return { text: 'Saving it for offline listening.' }; }
     case 'goto': $('player').hidden = true; go(c.v); return { text: `Here ${/^(?:your|the scriptures|free books)/.test(c.name) ? 'are' : 'is'} ${c.name}.` };
@@ -293,6 +298,9 @@ async function act(c, o) {
       return { text: `The closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${wholeBit(l[0].v.translation, 260)}${l.length > 1 ? ` I also found ${l.slice(1).map(x => x.v.scripture + ' ' + x.v.ref.replace('.', ', verse ')).join(' and ')}.` : ''}` };
     }
     case 'play': {
+      if (!c.b) { // a language was asked for: that version, or an offer to make it
+        const w = inLang(c.q || ''); if (w.lang && w.q) { const mine = books.filter(b => b.kind === 'audio'), a = pickBook(w.q, mine.filter(b => isIn(b, w.lang))); if (a && a.s >= .8) return play(a.b, a.i);
+          const x = pickBook(w.q, mine); if (x && x.s >= .8) { if (o.talk) return { ...choose(`You have ${split(x.b)[0]}, but not in ${w.lang[0].toUpperCase() + w.lang.slice(1)}. Shall I translate it?`, () => act({ do: 'translate', q: split(x.b)[0], to: w.lang }, o), () => ({ text: 'Okay, leaving it.' }), o) }; } } }
       if (c.b) return play(c.b, undefined, c.say ? c.say + ' ' : '');
       // "play a book", "play something": the last one heard, or any of the listener's own.
       if (/^(?:(?:an?|any|some|my|the|another|random|good|new|different|other)\s+)*(?:audio ?books?|books?|something|anything|it|this|that|one)(?: else)?$/i.test(c.q.trim())) { const mine = books.filter(b => b.kind === 'audio' && b !== cur?.b), last = cur?.b || mine.find(b => prog[b.key]); if (!mine.length && locked.length) return shutAway(c, o, null); if (/another|random|new|different|other|else/i.test(c.q) || !last) return mine.length ? play(mine[Math.floor(Math.random() * mine.length)]) : { text: 'There are no audiobooks on this device yet. Choose your folder on the main page.' }; return play(last); }
