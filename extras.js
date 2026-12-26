@@ -162,9 +162,14 @@ async function getBook(d, note) {
   else {
     let fs = meta.files.filter(f => f.format === '64Kbps MP3'); if (!fs.length) fs = meta.files.filter(f => f.format === 'VBR MP3'); if (!fs.length) throw Error('No recordings found');
     fs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })); const mb = Math.round(fs.reduce((a, f) => a + +f.size, 0) / 1e6); if (!confirm(`Download "${title}"? ${fs.length} parts, ${mb} MB.`)) return note('Get');
-    let n = 0; for (const f of fs) { const p = `LibriVox/${title}/${String(++n).padStart(2, '0')} ${clean(f.title || 'Part')}.mp3`; note(`${n} of ${fs.length}`); if (await idb('files', 'readonly', s => s.getKey(p))) continue; const r = await fetch(get(f)); if (!r.ok) throw Error('Download stopped. Try again to continue.'); const b = await r.blob(); await idb('files', 'readwrite', s => s.put(b, p)); }
+    let n = 0; for (const f of fs) { const p = `LibriVox/${title}/${String(++n).padStart(2, '0')} ${clean(f.title || 'Part')}.mp3`, small = p.replace(/mp3$/, 'opus'); note(`${n} of ${fs.length}`); if (await idb('files', 'readonly', s => s.getKey(p)) || await idb('files', 'readonly', s => s.getKey(small))) continue; const r = await fetch(get(f)); if (!r.ok) throw Error('Download stopped. Try again to continue.'); const b = await r.blob(), o = await shrink(b, clean(f.title || 'Part')).catch(() => null); await idb('files', 'readwrite', s => s.put(o || b, o ? small : p)); }
   }
   note('Saved'); await refresh();
+}
+/** The same small format as the rest of the library, made on this device. Nothing when it would not help or the recording is too long for its memory. */
+async function shrink(b, title) {
+  if (b.size > 45e6 || !window.AudioEncoder) return null; const m = Ogg.mono(await new OfflineAudioContext(1, 1, 24000).decodeAudioData(await b.arrayBuffer())); if (!m.length) return null;
+  const w = Ogg.writer(24000, { TITLE: title }); try { for (let i = 0; i < m.length; i += 240000) await w.add(m.slice(i, i + 240000)); } catch (e) { w.drop(); throw e; } const o = await w.end(); return o.size > 1000 && o.size < b.size * .85 ? o : null;
 }
 function paintFound(list, box) {
   list = [...new Map(list.map(d => [d.identifier, d])).values()]; box.textContent = ''; if (!list.length) return;
@@ -224,6 +229,8 @@ function rule(t) {
   const secs = (n, u) => +n * (/^h/i.test(u) ? 3600 : /^m/i.test(u) ? 60 : 1);
   if (/^(pause|stop|shut up|quiet|wait|be quiet)(?: (?:it|the )?(?:book|audiobook|playing|reading|audio))?$/i.test(t) || /^(रुको|रोको|बंद करो|रुक जाओ|पॉज)/.test(t)) return { do: 'pause' };
   if (/^(resume|continue|play|go on|keep going|carry on|unpause)(?: (?:it|the )?(?:book|audiobook|playing|reading))?$/i.test(t) || /^(चलाओ|चालू करो|जारी रखो|आगे पढ़ो)$/.test(t)) return { do: 'resume' };
+  if (/^(?:cancel|stop|turn off|switch off|remove|clear|end|no)\b.*\b(?:sleep|timer)\b|\b(?:sleep|timer)\b.*\b(?:off|cancel)$/i.test(t) && !/\d/.test(t)) return { do: 'sleep', off: true };
+  if (/^(?:(?:set|start|turn on|put on)\b.*)?\b(?:sleep|sleep timer)$/i.test(t)) return { do: 'sleep', n: 30 };
   if (/\bsleep\b|turn off|stop (?:in|after)/i.test(t) && (m = t.match(/(\d+)\s*(min|hour|hr)?/i))) return { do: 'sleep', n: +m[1] * (/^h/i.test(m[2]) ? 60 : 1) };
   if (/^(?:no|nope|nah|never ?mind|cancel(?: that| it)?|forget it|no thanks?|नहीं|yes|yeah|yep|ok|okay|हाँ|हां)$/i.test(t)) return { do: 'late', no: !/^(?:y|ok|हा)/i.test(t) }; // the question it answers is over
   if (!/\b(?:gita|geeta|upanishad\w*|vedas?|krishna|krsna|kabir|shankara\w*|ashtavakra|astavakra|janaka)\b.*\babout\b/i.test(t) && /what (?:did|was|has)\b.*\b(?:say|said)|repeat (?:that|what|this)|say that again|क्या कहा/i.test(t)) return { do: 'said' };
@@ -259,7 +266,7 @@ async function act(c, o) {
   switch (c.do) {
     case 'pause': stop(); tick(); return { text: 'Paused.', keep: false };
     case 'resume': { if (cur?.ready) { if (!o.talk && !playing()) toggle(); return { text: '', go: o.talk }; } const b = books.concat(extraBooks).filter(b => prog[b.key]).sort((a, b) => prog[b.key].at - prog[a.key].at)[0]; return b ? play(b) : { text: 'Nothing to continue yet.' }; }
-    case 'sleep': { const n = Math.max(1, Math.min(600, c.n | 0)); clearTimeout(slT); slT = setTimeout(() => { stop(); tick(); $('sleep').value = '0'; }, n * 60000); { const s = $('sleep'); s.querySelector('.own')?.remove(); if (![...s.options].some(o => +o.value === n)) s.append(el('option', { className: 'own', value: n, textContent: n + ' min' })); s.value = String(n); } return { text: `Okay, I will stop in ${n} minute${n > 1 ? 's' : ''}.` }; }
+    case 'sleep': { if (c.off) { clearTimeout(slT); $('sleep').value = '0'; return { text: 'No timer. I will go on until you stop me.', dio: 1 }; } const n = Math.max(1, Math.min(600, c.n | 0)); clearTimeout(slT); slT = setTimeout(() => { stop(); tick(); $('sleep').value = '0'; }, n * 60000); { const s = $('sleep'); s.querySelector('.own')?.remove(); if (![...s.options].some(o => +o.value === n)) s.append(el('option', { className: 'own', value: n, textContent: n + ' min' })); s.value = String(n); } return { text: `Okay, I will stop in ${n} minute${n > 1 ? 's' : ''}.` }; }
     case 'speed': { const now = +$('rate').value, all = RATES().sort((a, b) => a - b), v = c.n ? all.reduce((a, x) => Math.abs(x - c.n) < Math.abs(a - c.n) ? x : a) : c.by === 0 ? 1 : all[Math.max(0, Math.min(all.length - 1, all.indexOf(now) + (c.by || 1)))]; $('rate').value = v; $('rate').onchange(); return { text: `Speed ${v}.` }; }
     case 'volume': { const v = Math.max(.05, Math.min(1, c.n ?? au.volume + c.by)); for (const a of [...AUS, Natural.out]) a.volume = v; return { text: `Volume ${Math.round(v * 100)} percent.` }; }
     case 'skip': { open1(); if (cur.b.kind === 'text') { jump(si + (c.n > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(c.n) / 5))); return { text: '' }; } au.currentTime = Math.max(0, Math.min((au.duration || 1e9) - 1, au.currentTime + c.n)); const n = Math.abs(c.n), t = n % 60 ? `${n} seconds` : n >= 3600 ? `${n / 3600} hour` : `${n / 60} minute${n > 60 ? 's' : ''}`; return { text: `${c.n < 0 ? 'Back' : 'Forward'} ${t}.` }; }

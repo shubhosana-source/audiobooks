@@ -187,7 +187,7 @@ const Talk = (() => {
     icon($('tkMic'), 'mic'); icon($('tkSet'), 'more'); icon($('tkX'), 'down'); $('tkMic').onclick = tap; $('tkSet').onclick = opts;
     $('tabs').addEventListener('click', e => { if (e.isTrusted && !$('tk').hidden) $('tkX').click(); });
     $('tkX').onclick = () => { hush(); asking = null; rest(); $('tk').hidden = true; $('tkOpts').hidden = true; reply(''); $('tkYou').textContent = ''; };
-    $('tkForm').onsubmit = e => { e.preventDefault(); const t = $('tkQ').value.trim(); $('tkQ').value = ''; if (t) { hush(); run(t, true); } };
+    $('tkForm').onsubmit = e => { e.preventDefault(); if (Natural.handheld) $('tkQ').blur(); const t = $('tkQ').value.trim(); $('tkQ').value = ''; if (t) { hush(); run(t, true); } };
     document.addEventListener('visibilitychange', () => { if (!document.hidden && set.wake && !mic && mode === 'idle' && !busy && navigator.userActivation?.hasBeenActive) ears().then(rest, () => { }); else lit(); });
     // A page may only start the microphone after a touch, so the first touch after opening it starts the waiting.
     if (set.wake) addEventListener('click', () => setTimeout(() => { if (set.wake && !mic && !rec && mode === 'idle' && !busy) ears().then(rest, () => { }); }, 500), { once: true, capture: true });
