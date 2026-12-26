@@ -35,7 +35,7 @@ async function streamBook(d) {
 }
 /** Saves streamed talks: the laptop downloads and shrinks them, and a paired phone then fetches them. */
 async function keep(b, only) {
-  if (!await Lap.connect()) { try { if (b.id) { say('Downloading'); await getBook({ identifier: b.id, kind: 'audio', title: b.title }, say); } else { await Local.saveTalks(b, only); say('Saving. Progress is on the main page.'); } } catch (e) { say(e.message); } return; } const ps = only == null ? b.parts : [b.parts[only]];
+  if (!await Lap.connect()) { try { if (b.id) { say('Downloading'); await getBook({ identifier: b.id, kind: 'audio', title: b.title }, say); } else Shrink.ask(b, only); } catch (e) { say(e.message); } return; } const ps = only == null ? b.parts : [b.parts[only]];
   try {
     if (b.id) await Lap.call('api/archive', { body: { id: b.id, kind: 'audio', title: b.title } });
     else follow1(await Lap.call('api/osho', { body: { title: b.title.replace(/\s*\([^)]*[^\x00-\x7F][^)]*\)/, ''), items: ps.map(p => [`Talk ${String(b.parts.indexOf(p) + 1).padStart(3, '0')}`, p.f.path]) } }), b.title);
