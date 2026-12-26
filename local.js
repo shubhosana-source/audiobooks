@@ -58,9 +58,12 @@ const Ogg = (() => {
 const Local = (() => {
   let jobs = [], active = null, lock = null, ear = null; const here = () => !PC, keepJobs = () => idb('kv', 'readwrite', s => s.put(jobs, 'local-jobs')).catch(() => { }), put = (p, b) => idb('files', 'readwrite', s => s.put(b, p)), hasFile = p => idb('files', 'readonly', s => s.getKey(p));
   const vt = t => [t / 3600, t % 3600 / 60].map(x => String(Math.floor(x)).padStart(2, '0')).join(':') + ':' + (t % 60).toFixed(3).padStart(6, '0'), hi = t => /[\u0900-\u097F]/.test(t);
+  let opened = false;
   function paint() {
     const box = $('making2'); if (!box) return; box.textContent = '';
-    for (const j of jobs) box.append(el('div', { className: 'row sp hit' }, el('span', { textContent: `${j.name}: ${j.state || 'waiting'}` }), row(j !== active && !j.on ? btn('Continue', () => { j.on = true; j.state = 'waiting'; paint(); go1(); }, true) : '', btn(j === active ? 'Pause' : 'Remove', () => { if (j === active) { j.on = false; j.state = 'pausing'; } else jobs = jobs.filter(x => x !== j); keepJobs(); paint(); }))));
+    const still = jobs.filter(j => j !== active && !j.on), fold = still.length > 1 ? el('details', { open: opened, ontoggle: e => { opened = e.target.open; } }, el('summary', { textContent: `${still.length} unfinished, paused` })) : null; if (fold) fold.id = 'stillJobs';
+    for (const j of jobs) (fold && still.includes(j) ? fold : box).append(el('div', { className: 'row sp hit' }, el('span', { textContent: `${j.name}: ${j.state || 'waiting'}` }), row(j !== active && !j.on ? btn('Continue', () => { j.on = true; j.state = 'waiting'; paint(); go1(); }, true) : '', btn(j === active ? 'Pause' : 'Remove', () => { if (j === active) { j.on = false; j.state = 'pausing'; } else jobs = jobs.filter(x => x !== j); keepJobs(); paint(); }))));
+    if (fold) box.append(fold);
   }
   /** Works through the waiting books one by one. Finished parts are kept, so it can stop and continue at any time. */
   async function go1() {
