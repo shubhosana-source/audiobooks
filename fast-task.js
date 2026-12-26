@@ -10,9 +10,25 @@ const have = {}; const LOW = { qd_en: .96, qd_hi: .92 }; let speakMod, chain = P
 self.onmessage = e => { if (e.data.load || e.data.ids) run(e.data); else chain = chain.then(() => run(e.data)); };
 async function file(path, tell) {
   const c = await caches.open(STORE), u = HF + path, hit = await c.match(u); if (hit) return hit;
-  let r = await fetch(new URL('voice/fast/' + path.split('/').pop(), location.href)).catch(() => null); if (!r?.ok || /html/.test(r.headers.get('content-type') || '')) r = await fetch(u); if (!r.ok) throw Error('The quick voice could not be downloaded');
-  const all = +r.headers.get('content-length') || 63.5e6, out = [], rd = r.body.getReader(); let n = 0; for (; ;) { const { done, value } = await rd.read(); if (done) break; out.push(value); n += value.length; if (tell) postMessage({ progress: Math.min(1, n / all), voice: tell }); }
-  if (tell && n < 6e7) throw Error('The download stopped early. Try again on Wi-Fi.'); await c.put(u, new Response(new Blob(out), { headers: { 'content-length': n } })); return c.match(u);
+  let r = await fetch(new URL('voice/fast/' + path.split('/').pop(), location.href)).catch(() => null);
+  if (!r?.ok || /html/.test(r.headers.get('content-type') || '')) { if (tell) return big1(c, u, tell); r = await fetch(u); } if (!r.ok) throw Error('The quick voice could not be downloaded');
+  const b = await r.blob(); await c.put(u, new Response(b, { headers: { 'content-length': b.size } })); return c.match(u);
+}
+/** A voice arrives in small pieces, each kept as soon as it is complete, so closing the page never loses what has come. */
+async function big1(c, u, tell) {
+  const P = 2 ** 19, key = i => u + '?piece=' + i, first = await fetch(u, { headers: { Range: 'bytes=0-0' } }), all = +(first.headers.get('content-range') || '').split('/')[1]; first.body?.cancel();
+  if (first.status !== 206 || !(all > 6e7)) throw Error('The quick voice could not be downloaded');
+  const count = Math.ceil(all / P), size = i => Math.min(P, all - i * P), live = {}; let done = 0, next = 0, last = 0; const todo = [];
+  for (let i = 0; i < count; i++) { const h = await c.match(key(i)); if (h && (await h.blob()).size === size(i)) done += size(i); else todo.push(i); }
+  const tellIt = () => { const n = Math.min(1, (done + Object.values(live).reduce((a, b) => a + b, 0)) / all); if (n - last > .002 || n === 1) postMessage({ progress: last = n, voice: tell }); }; tellIt();
+  const one = async i => { for (let t = 0; ; t++) try {
+    const r = await fetch(u, { headers: { Range: `bytes=${i * P}-${i * P + size(i) - 1}` }, signal: AbortSignal.timeout(240000) }); if (r.status !== 206) throw Error(r.status);
+    const out = [], rd = r.body.getReader(); live[i] = 0; for (; ;) { const { done: end, value } = await rd.read(); if (end) break; out.push(value); live[i] += value.length; tellIt(); }
+    if (live[i] !== size(i)) throw Error('short'); await c.put(key(i), new Response(new Blob(out))); delete live[i]; done += size(i); return;
+  } catch { delete live[i]; if (t >= 4) throw Error('The voice download stopped. It continues from here when you are back on Wi-Fi.'); await new Promise(r => setTimeout(r, 1500 * (t + 1))); } };
+  await Promise.all(Array.from({ length: 4 }, async () => { while (next < todo.length) await one(todo[next++]); }));
+  const bs = []; for (let i = 0; i < count; i++) bs.push(await (await c.match(key(i))).blob()); const b = new Blob(bs); if (b.size !== all) throw Error('The quick voice could not be put together');
+  await c.put(u, new Response(b, { headers: { 'content-length': all } })); for (let i = 0; i < count; i++) await c.delete(key(i)); return c.match(u);
 }
 const get = v => have[v] ??= (async () => { const cfg = await (await file(V[v] + '.onnx.json')).json(), s = await ort.InferenceSession.create(new Uint8Array(await (await file(V[v] + '.onnx', v)).arrayBuffer()), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }); return { cfg, s }; })().catch(e => { delete have[v]; throw e; });
 async function sounds(t, lang) {
