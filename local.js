@@ -156,6 +156,13 @@ const Local = (() => {
     const b = cur.b, p = b.parts[cur.i].f; if (!/\.(?:opus|mp3)$/i.test(p.path)) return say('This kind of file needs the laptop for that.'); if (!(await Words.hand(b, [b.parts[cur.i]])).length) return say('The laptop is writing the words. They come to this device by themselves.'); if (!await Ear.ensure(Words.lang(b) === 'hi' ? 'hear-hi' : 'hear')) return;
     const name = 'Words of ' + (b.parts.length > 1 ? b.parts[cur.i].name : split(b)[0]); if (!jobs.some(j => j.paths?.includes(p.path))) jobs.push({ kind: 'subs', name, paths: [p.path], lang: Words.lang(b), on: true }); await keepJobs(); paint(); go1(); say('Started. Progress is on the main page.');
   }
+  /** The laptop is back: it takes over the writing that this device had started without it. */
+  async function yield1() {
+    for (const j of jobs.filter(j => j.kind === 'subs' && j.on)) {
+      const ps = j.paths.slice(j.idx || 0).map(x => books.flatMap(b => b.parts.map(p => [b, p])).find(([, p]) => p.f.path === x)).filter(Boolean); if (!ps.length) continue;
+      if (!(await Words.hand(ps[0][0], ps.map(x => x[1]))).length) { j.on = false; jobs = jobs.filter(x => x !== j); await keepJobs(); paint(); }
+    }
+  }
   /** Words for every part of a new recording that has none. */
   async function listenAll(b, ps) {
     ps = ps.filter(p => !p.subs && /\.(?:opus|mp3)$/i.test(p.f.path)); if (ps.length) ps = await Words.hand(b, ps); if (!ps.length) return; const lang = Words.lang(b); if (!await Ear.ensure(lang === 'hi' ? 'hear-hi' : 'hear')) return;
@@ -168,7 +175,7 @@ const Local = (() => {
   async function moved(m) { let n = 0; for (const j of jobs) if (j.kind === 'subs') { j.paths ??= [j.path]; j.paths = j.paths.map(p => m.has(p) ? (n++, m.get(p)) : p); } if (n) await keepJobs(); }
   /** Downloaded recordings that should become small files in the audiobook folder. */
   async function shrink(files) { await navigator.storage?.persist?.(); jobs.push({ kind: 'shrink', name: files.length > 1 ? files.length + ' recordings' : files[0].name.replace(/\.[^.]+$/, '').replace(/_/g, ' '), files, on: true }); await keepJobs(); paint(); go1(); }
-  return { shrink, moved, start, ask, moment, subs, listenAll, sound, saveTalks, get jobs() { return jobs; } };
+  return { shrink, moved, yield: yield1, start, ask, moment, subs, listenAll, sound, saveTalks, get jobs() { return jobs; } };
 })();
 
 /* ---------- Osho talks saved inside the player, without the laptop ----------
@@ -217,9 +224,11 @@ const Shrink = (() => {
   /** The window that explains the two taps. */
   function ask(b, only) {
     $('shr')?.remove(); const d = el('dialog', { onclose: () => d.remove() }), pick = el('input', { type: 'file', accept: 'audio/*,.mp3', multiple: true, hidden: true }), ps = only == null ? b.parts : [b.parts[only]]; d.id = 'shr';
-    pick.onchange = () => { const fs = [...pick.files]; if (!fs.length) return; d.close(); Local.shrink(fs); say('Started. Progress is on the main page.'); };
+    const got = fs => { if (!fs.length) return; d.close(); Local.shrink(fs); say('Started. Progress is on the main page.'); }; pick.onchange = () => got([...pick.files]);
+    /* This opens the downloads at once. The plain file box first asks for an app and then shows another folder. */
+    const choose = async () => { if (!window.showOpenFilePicker) return pick.click(); let h; try { h = await showOpenFilePicker({ id: 'talks', startIn: 'downloads', multiple: true, types: [{ description: 'Recordings', accept: { 'audio/mpeg': ['.mp3'] } }] }); } catch (e) { if (e.name !== 'AbortError') pick.click(); return; } got(await Promise.all(h.map(x => x.getFile()))); };
     const li = (...k) => el('li', {}, ...k), ol = el('ol', {}, li('Tap here and the talk opens: ', el('a', { href: ps[0].f.url, target: '_blank', rel: 'noopener', textContent: ps.length > 1 ? 'first talk' : ps[0].name.replace(/,.*/, '') }), '. Then tap the three dots there and Download.', ps.length > 1 ? ' Do the same with each talk you want.' : ''), li('Come back here, tap the button and choose the file you downloaded.')); ol.style.cssText = 'margin:12px 0;padding-left:22px;line-height:1.6';
-    d.append(el('div', { className: 'row sp' }, el('h2', { textContent: 'Save without the laptop' }), btn('Close', () => d.close())), el('p', { className: 'dim', textContent: 'As a small file in your audiobook folder. The Osho site only lets Chrome itself download its talks, so this takes two taps:' }), ol, row(btn('Choose the downloaded file', () => pick.click(), true)), pick, el('p', { className: 'dim', textContent: 'You can delete the big download afterwards. Or keep the talk only inside this player, in its full size:' }), row(btn('Save inside the player', async () => { d.close(); try { await Local.saveTalks(b, only); say('Saving. Progress is on the main page.'); } catch (e) { say(e.message); } })));
+    d.append(el('div', { className: 'row sp' }, el('h2', { textContent: 'Save without the laptop' }), btn('Close', () => d.close())), el('p', { className: 'dim', textContent: 'As a small file in your audiobook folder. The Osho site only lets Chrome itself download its talks, so this takes two taps:' }), ol, row(btn('Choose the downloaded file', choose, true)), pick, el('p', { className: 'dim', textContent: 'You can delete the big download afterwards. Or keep the talk only inside this player, in its full size:' }), row(btn('Save inside the player', async () => { d.close(); try { await Local.saveTalks(b, only); say('Saving. Progress is on the main page.'); } catch (e) { say(e.message); } })));
     document.body.append(d); d.showModal();
   }
   return { ask, job, convert, place, frames };
@@ -231,9 +240,18 @@ const Words = (() => {
   /** Saved Osho series have English names; the catalogue knows which language is spoken. */
   function lang(b) { if (b.lang) return b.lang; if (/[\u0900-\u097F]/.test(b.title) || /hindi|osho\w*(?:geeta|gita)/i.test((b.key + ' ' + b.title).replace(/[\s_-]/g, ''))) return 'hi'; const t = clean(b.title).toLowerCase(), o = (typeof OSHO === 'undefined' ? [] : OSHO).find(x => clean(x.title.replace(/\s*\([^)]*[^\x00-\x7F][^)]*\)/, '')).toLowerCase() === t); return o ? o.lang : 'en'; }
   /** Gives new recordings to the laptop, which hears far better. Returns the ones it does not have. */
-  async function hand(b, ps) { if (!Lap.info?.words) return ps; try { const { list } = await Lap.call('api/ahead', { body: { later: true, list: ps.slice(0, 200).map(p => what(b, p)) } }); return ps.filter((p, i) => !list[i]); } catch { return ps; } }
+  async function hand(b, ps) {
+    if (!Lap.info?.words) return ps; const ask = async l => (await Lap.call('api/ahead', { body: { later: true, list: l.map(p => what(b, p)) } })).list;
+    try {
+      let l = ps.slice(0, 200), r = await ask(l); const lost = l.filter((p, i) => !r[i] && !away.has(p.f.path) && twin(p.f.path)); if (lost.length) { mark(lost); r = await ask(l); }
+      const took = l.filter((p, i) => r[i]).map(p => p.f.path); if (took.length) store('wordsAsked', [...new Set([...load('wordsAsked', []), ...took])].slice(-300)); return ps.filter(p => !took.includes(p.f.path));
+    } catch { return ps; }
+  }
+  /** A talk that was saved by this device itself is unknown to the laptop, but the laptop can hear the same talk on the Osho site. */
+  const away = new Set(load('wordsAway', [])), mark = l => { for (const p of l) away.add(p.f.path); store('wordsAway', [...away]); };
+  function twin(path) { const m = /^Spirituality\/([^/]+)\/Talk 0*(\d+)\.opus$/.exec(path); return m && (typeof OSHO === 'undefined' ? [] : OSHO).find(x => clean(x.title.replace(/\s*\([^)]*[^\x00-\x7F][^)]*\)/, '')) === m[1])?.parts[m[2] - 1]?.f.path; }
   const can = (b, f) => !!(Lap.info?.words || PC?.words) && (!b.online || b.online === 'Osho World');
-  const what = (b, p) => ({ ...(b.online ? { osho: p.f.path } : { path: p.f.path }), lang: lang(b), dur: 0 });
+  const what = (b, p) => ({ ...(b.online ? { osho: p.f.path } : away.has(p.f.path) && twin(p.f.path) ? { osho: twin(p.f.path) } : { path: p.f.path }), lang: lang(b), dur: 0 });
   /* The small listener on this device writes many Hindi words the way they sound. Every talk the laptop corrected teaches the right spelling. */
   const SND = {}; for (const [k, v] of Object.entries({ k: 'कख', g: 'गघ', c: 'चछ', j: 'जझ', t: 'टठतथ', d: 'डढदध', p: 'पफ', b: 'वबभ', m: 'म', n: 'नणञङंँ', y: 'य', r: 'रऋृ', l: 'लळ', s: 'शषस', h: 'ह', a: 'ाआ', i: 'िीइई', u: 'ुूउऊ', e: 'ेैएऐ', o: 'ोौओऔॉ' })) for (const c of v) SND[c] = k;
   const sound = w => [...w.normalize('NFD')].map(c => SND[c] || '').join(''), HI = /[\u0900-\u0963\u0970-\u097F\u200c\u200d]+/g; let dict = null;
@@ -254,13 +272,21 @@ const Words = (() => {
     return [...l.slice(at + 1, at + 11), ...l.slice(Math.max(0, at - 5), at).reverse()].filter(([x, k]) => !x.parts[k].subs && can(x, x.parts[k].f));
   }
   let busy = false, line = '';
+  /** Everything this device gave to the laptop comes back here as soon as it is ready. */
+  async function fetchAsked() {
+    const all = new Map(books.flatMap(b => b.parts.map(p => [p.f.path, [b, p]]))), keep = []; let asked = load('wordsAsked', []);
+    const l = []; for (const p of asked) { const x = all.get(p); if (x?.[1].subs || (await get(p))?.done) continue; keep.push(p); if (x && l.length < 60) l.push(x); }
+    if (keep.length !== asked.length) store('wordsAsked', keep); if (!l.length) return; const { list } = await Lap.call('api/ahead', { body: { later: true, list: l.map(([b, p]) => what(b, p)) } });
+    for (const [n, r] of list.entries()) if (r?.done) { const [b, p] = l[n], j = await Lap.call('api/words', { body: { ...what(b, p), at: 0, quiet: true }, wait: 60000 }); if (j.done) await put(p.f.path, { p: j.pieces, done: true }); }
+  }
   /** Asks the laptop to prepare the neighbours, and saves the finished ones here. */
   async function round() {
-    if (busy || !PC && document.hidden || !(Lap.info?.words || PC?.words)) return; const w = load('wordsNear', null); if (!w) return; busy = true;
+    if (busy || !PC && document.hidden || !(Lap.info?.words || PC?.words)) return; busy = true; try { if (!PC) { await Local.yield(); await fetchAsked(); } } catch { } finally { busy = false; }
+    const w = load('wordsNear', null); if (!w) return; busy = true;
     try {
       const b = books.concat(typeof OSHO === 'undefined' ? [] : OSHO).find(x => x.key === w.key); if (!b) return; const l = [[b, Math.min(w.i, b.parts.length - 1)], ...near(b, w.i)].filter(([x, k]) => !x.parts[k].subs && can(x, x.parts[k].f)).slice(0, 16), left = []; let have = 0;
       for (const x of l) { if ((await get(x[0].parts[x[1]].f.path))?.done) have++; else left.push(x); }
-      if (left.length) { const { list } = await Lap.call('api/ahead', { body: { list: left.map(([x, k]) => what(x, x.parts[k])) } }); for (const [n, r] of list.entries()) if (r?.done) { const [x, k] = left[n], j = await Lap.call('api/words', { body: { ...what(x, x.parts[k]), at: 0, quiet: true }, wait: 60000 }); if (j.done) { await put(x.parts[k].f.path, { p: j.pieces, done: true }); have++; } } }
+      if (left.length) { const { list } = await Lap.call('api/ahead', { body: { list: left.map(([x, k]) => what(x, x.parts[k])) } }); for (const [n, r] of list.entries()) if (!r && !left[n][0].online && twin(left[n][0].parts[left[n][1]].f.path)) mark([left[n][0].parts[left[n][1]]]); else if (r?.done) { const [x, k] = left[n], j = await Lap.call('api/words', { body: { ...what(x, x.parts[k]), at: 0, quiet: true }, wait: 60000 }); if (j.done) { await put(x.parts[k].f.path, { p: j.pieces, done: true }); have++; } } }
       line = l.length ? `Subtitles ready offline for ${have} of ${l.length} talks and parts around the one you played last.` : ''; Linking.paint();
     } catch { } finally { busy = false; }
   }
