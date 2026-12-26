@@ -25,7 +25,7 @@ const Lap = {
     say(this.cfg ? 'Laptop not connected. Open the player on the laptop, then use the same Wi-Fi or USB tethering.' : 'Pair your laptop first, under Create.'); return false;
   }
 };
-function paintLap() { if (!PC) $('lapState').textContent = Lap.info ? 'Connected to your laptop.' : Lap.cfg ? 'Laptop not connected. Generating new audio needs the same Wi-Fi or a USB cable with tethering on.' : 'Not paired yet. On the laptop, open the player, open Create, turn on Phone link and scan the code.'; }
+function paintLap() { Linking.paint(); if (!PC) $('lapState').textContent = Lap.info ? 'Connected to your laptop.' : Lap.cfg ? 'Laptop not connected. Generating new audio needs the same Wi-Fi or a USB cable with tethering on.' : 'Not paired yet. On the laptop, open the player, open Create, turn on Phone link and scan the code.'; }
 /** A scanned code opens in the device's default browser. The books and their folder live in Chrome, so the link can be handed over with one tap. */
 const otherBrowser = () => /Android/.test(navigator.userAgent) && !(navigator.userAgentData?.brands || []).some(b => b.brand === 'Google Chrome');
 const chromeLink = c => `intent://${location.host}${location.pathname}#link=${btoa(JSON.stringify({ a: c.a, k: c.k })).replace(/\+/g, '-').replace(/\//g, '_')}#Intent;scheme=https;package=com.android.chrome;end`;
@@ -42,9 +42,12 @@ async function paintLink(j) {
   $('lapState').textContent = j.on ? 'Phone link is on. Scan this with your phone camera. Anyone with this code can use your library, so keep it private.' : 'Phone link is off. Turning it on lets your phone reach this laptop over your own Wi-Fi or USB cable. Windows may ask you to allow it on private networks.';
   $('lapOn').textContent = j.on ? 'Turn off' : 'Turn on phone link'; $('lapQr').textContent = '';
   if (!j.on) return;
+  await qrInto($('lapQr'), j);
+}
+async function qrInto(box, j) {
   const link = SITE ? SITE + '#link=' + j.code : j.pages[0];
-  try { if (!window.qrcode) await new Promise((ok, no) => document.head.append(el('script', { src: 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js', onload: ok, onerror: no }))); const q = qrcode(0, 'M'); q.addData(link); q.make(); $('lapQr').append(el('img', { src: q.createDataURL(5, 4), alt: 'Pairing code', style: 'max-width:100%;border-radius:8px' })); } catch { }
-  $('lapQr').append(el('p', {}, el('button', { textContent: 'Copy pairing code', onclick: () => navigator.clipboard.writeText(j.code).then(() => say('Copied')) })));
+  try { if (!window.qrcode) await new Promise((ok, no) => document.head.append(el('script', { src: 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js', onload: ok, onerror: no }))); const q = qrcode(0, 'M'); q.addData(link); q.make(); box.append(el('img', { src: q.createDataURL(5, 4), alt: 'Pairing code', style: 'max-width:100%;border-radius:8px' })); } catch { }
+  box.append(el('p', {}, el('button', { type: 'button', textContent: 'Copy the code', onclick: () => navigator.clipboard.writeText(j.code).then(() => say('Copied')) })));
 }
 $('lapOn').onclick = async () => { try { const j = await Lap.call('api/link'); paintLink(await Lap.call('api/link', { body: { on: !j.on } })); } catch (e) { say(e.message); } };
 $('lapBooks').onclick = async () => {

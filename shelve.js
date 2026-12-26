@@ -54,12 +54,12 @@ const Shelve = (() => {
 })();
 /* Every finished audiobook ends up in the folder of the phone and of the tablet. The laptop passes them on; a book deleted here later stays deleted. */
 const Both = (() => {
-  let busy = false; const mark = f => f.path + '|' + f.size;
+  let busy = false, fault = ''; const mark = f => f.path + '|' + f.size;
   function made(paths) { store('bothOut', [...new Set([...load('bothOut', []), ...paths])]); setTimeout(run, 1500); }
   async function run() {
-    if (PC || busy || document.hidden || !Lap.cfg || !dirs.length || locked.includes(dirs[0]) || !await Shelve.can(dirs[0])) return 0; busy = true; let n = 0;
+    if (PC || busy || document.hidden || !Lap.cfg || !dirs.length || locked.includes(dirs[0]) || !await Shelve.can(dirs[0])) return 0; busy = true; fault = ''; let n = 0;
     try {
-      if (!Lap.info && !await Lap.connect()) return 0;
+      if (!Lap.info && !await Lap.connect()) { fault = 'The laptop did not answer. Keep it on, with the player open, on the same Wi-Fi.'; return 0; }
       const drop = p => store('bothOut', load('bothOut', []).filter(x => x !== p));
       for (const p of load('bothOut', [])) {
         const f = await Shelve.read(p); if (!f?.size) { drop(p); continue; } const r = await Lap.call('api/has', { body: { path: p } }); if (!r.ok || r.size) { drop(p); continue; } // the laptop has it, or another book of that name
@@ -71,9 +71,44 @@ const Both = (() => {
         if (got.has(mark(f))) continue; const here = await Shelve.read(f.path);
         if (here?.size !== f.size && !own.has(f.path)) { say('Saving a new audiobook on this device'); await grab(f.path); n++; } got.add(mark(f)); store('bothGot', [...got].slice(-5000));
       }
-      if (n) { await refresh(); await Shelve.run(); }
-    } catch { Lap.info = null; } finally { busy = false; } return n; // the laptop went away: the next round carries on
+      if (n) { await refresh(); await Shelve.run(); } store('bothAt', Date.now());
+    } catch { Lap.info = null; fault = 'The laptop stopped answering. The rest follows by itself when it is back.'; } finally { busy = false; } return n; // the laptop went away: the next round carries on
   }
   setInterval(run, 60000); setTimeout(run, 12000); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(run, 3000); });
-  return { made, run };
+  /** The Sync now button: the same round, and an answer in words. */
+  async function now() {
+    if (!Lap.cfg) { Linking.open(); return ''; } if (!dirs.length) return 'Choose your audiobook folder first, on the main page.';
+    if (locked.includes(dirs[0])) return 'Press Open Audiobooks on the main page first.'; if (!await Shelve.can(dirs[0]) && !await Shelve.ask(dirs[0])) return 'Android has to allow saving into the folder first.';
+    if (busy) return 'Already syncing. New audiobooks appear when they have arrived.'; if (load('pending', []).length) return 'This device is still collecting a book from the laptop. After that it syncs by itself.';
+    const n = await run(); return fault || (n ? `${n} new ${n > 1 ? 'files' : 'file'} saved on this device.` : 'Everything is up to date.');
+  }
+  return { made, run, now };
+})();
+/* Linking and syncing, on the main page where it is easy to find. */
+const Linking = (() => {
+  let note = ''; const p = t => el('p', { className: 'dim', textContent: t }), steps = l => { const o = el('ol', {}, ...l.map(t => el('li', { textContent: t }))); o.style.cssText = 'margin:10px 0;padding-left:22px;line-height:1.6'; return o; };
+  const when = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }); };
+  function fill(c) {
+    c.replaceChildren(); const b = (t, f, k) => el('button', { type: 'button', className: k ? 'pri' : '', textContent: t, onclick: f });
+    if (PC) return c.append(el('h2', { textContent: 'Connect your phone or tablet' }), p('Every new audiobook is then saved on both devices, and they can use this laptop\'s voice.'), el('div', { className: 'row' }, b('Show the code', open, true)));
+    if (!Lap.cfg) return c.append(el('h2', { textContent: 'Connect to your laptop' }), p('New audiobooks are then saved on your phone and your tablet, and this device can use YouTube and the laptop\'s voice.'), el('div', { className: 'row' }, b('Connect', open, true)));
+    const at = load('bothAt', 0), s = p(note || (Lap.info ? 'Linked to your laptop.' : 'Linked, but the laptop is not answering right now.') + (at ? ' Last synced ' + when(at) + '.' : ''));
+    c.append(el('h2', { textContent: 'Audiobooks on both devices' }), s, el('div', { className: 'row' }, b('Sync now', async e => { const t = e.target; t.disabled = true; s.textContent = 'Syncing...'; try { note = await Both.now(); } catch (x) { note = x.message; } t.disabled = false; paint(); setTimeout(() => { note = ''; }, 20000); }, true)));
+  }
+  function paint() { const c = $('lkCard'); if (c) fill(c); }
+  function card() { if (PC?.remote) return ''; const c = el('div', { className: 'box' }); c.id = 'lkCard'; fill(c); return c; }
+  async function open() {
+    $('lk')?.remove(); const d = el('dialog', { onclose: () => d.remove() }), body = el('div'); d.id = 'lk';
+    d.append(el('div', { className: 'row sp' }, el('h2', { textContent: PC ? 'Connect your phone or tablet' : 'Connect to your laptop' }), el('button', { type: 'button', textContent: 'Close', onclick: () => d.close() })), body); document.body.append(d); d.showModal();
+    if (PC) return code(body);
+    const q = el('input', { placeholder: 'Pairing code', ariaLabel: 'Pairing code', autocomplete: 'off' }), out = p(''); out.setAttribute('role', 'status');
+    const join = async () => { if (!q.value.trim()) return out.textContent = 'Paste the code first.'; pair(q.value); q.value = ''; if (!Lap.cfg) return out.textContent = 'That code is not complete. Copy it again on the laptop.'; out.textContent = 'Connecting... If Chrome asks about devices on your network, tap Allow.'; const ok = await Lap.connect(); paint(); if (ok) { d.close(); say('Connected to your laptop'); Both.run(); } else out.textContent = 'The code is saved, but the laptop did not answer. Keep it on, on the same Wi-Fi, then press Connect again.'; };
+    body.append(steps(['On the laptop, open the player and press "Show the code" on the main page.', 'Scan the square with this device\'s camera and open the link in Chrome.']), p('Or press "Copy the code" there and paste it here:'), q, el('div', { className: 'row' }, el('button', { type: 'button', className: 'pri', textContent: 'Connect', onclick: join })), out);
+  }
+  async function code(body) {
+    body.replaceChildren(p('One moment...')); let j; try { j = await Lap.call('api/link'); } catch (e) { return body.replaceChildren(p(e.message)); }
+    if (!j.on) return body.replaceChildren(p('The link is off. Turning it on lets your phone and tablet reach this laptop over your own Wi-Fi. Windows may ask you to allow it on private networks.'), el('button', { type: 'button', className: 'pri', textContent: 'Turn it on', onclick: async () => { const k = await Lap.call('api/link', { body: { on: true } }); paintLink(k); code(body); } }));
+    const box = el('div'); box.style.textAlign = 'center'; body.replaceChildren(steps(['Open the camera on your phone or tablet.', 'Point it at this square and tap the link that appears.', 'If it opens in another browser, tap "Open in Chrome" there. Then tap Allow if Chrome asks.']), box, p('Keep this code private. Anyone who has it can use your library.')); await qrInto(box, j);
+  }
+  return { card, paint, open };
 })();
