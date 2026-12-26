@@ -152,14 +152,14 @@ const Talk = (() => {
     if (!v) return null; const u = new SpeechSynthesisUtterance(t); u.voice = v; u.lang = v.lang; return u;
   }
   async function speakOut(text) {
-    const my = turn, bits = text.replace(/https?:\S+/g, '').match(/[^.!?\u0964]+[.!?\u0964]*\s*/g)?.map(s => s.trim()).filter(Boolean) || [], hindi = /[\u0900-\u097F]/, lines = []; for (const b of bits) if (lines.length && (lines.at(-1) + b).length < 90) lines[lines.length - 1] += ' ' + b; else lines.push(b);
+    const my = turn, bits = text.replace(/https?:\S+/g, '').match(/[^.!?\u0964]+[.!?\u0964]*\s*/g)?.map(s => s.trim()).filter(Boolean) || [], hindi = /[\u0900-\u097F]/, lines = []; for (const b of bits) if (lines.length && (lines.length > 1 || lines[0].length < 8) && (lines.at(-1) + b).length < 90) lines[lines.length - 1] += ' ' + b; else lines.push(b);
     const studio = set.voice === 'studio' && near()?.talk, c = studio ? new AudioContext() : null;
     const get = t => studio && !hindi.test(t) ? Lap.call('api/speak', { body: { text: t }, raw: true, wait: 60000 }).then(b => b.arrayBuffer()).catch(() => null) : null; let next = get(lines[0] || '');
     try {
       for (let i = 0; i < lines.length && my === turn; i++) {
         const b = await next; next = i + 1 < lines.length ? get(lines[i + 1]) : null; if (my !== turn) return;
         if (b && b.byteLength > 1000) { const a = new Int16Array(b, 4), f = Float32Array.from(a, x => x / 32768), ab = new AudioBuffer({ length: f.length, sampleRate: new DataView(b).getInt32(0, true) }); ab.copyToChannel(f, 0); const s = new AudioBufferSourceNode(c, { buffer: ab }); s.connect(c.destination); if (Talk.tap) s.connect(Talk.tap(c)); await new Promise(ok => { s.onended = ok; mouth = () => { s.stop(); ok(); }; s.start(); }); }
-        else if (quick(lines[i])) await new Promise(ok => { const u = quick(lines[i]); u.onend = u.onerror = ok; mouth = () => { speechSynthesis.cancel(); ok(); }; speechSynthesis.speak(u); });
+        else if (quick(lines[i])) await new Promise(ok => { const u = quick(lines[i]), nx = lines[i + 1] && quick(lines[i + 1]); if (nx) setTimeout(() => { if (my === turn) Natural.ahead(nx); }, 60); u.onend = u.onerror = ok; mouth = () => { speechSynthesis.cancel(); ok(); }; speechSynthesis.speak(u); });
         else await new Promise(ok => { const u = set.voice === 'diogenes' ? Dio.voice(lines[i], hindi.test(lines[i])) : utter1(lines[i], hindi.test(lines[i]) ? 'hi' : 'en'); const nx = lines[i + 1]; if (nx && set.voice === 'diogenes') Natural.prep(Dio.voice(nx, hindi.test(nx))); u.onend = u.onerror = ok; mouth = () => { Natural.cancel(); ok(); }; Natural.speak(u); });
       }
     } finally { c?.close(); mouth = null; }

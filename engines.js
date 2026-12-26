@@ -138,7 +138,7 @@ const Natural = (() => {
     const q = v[0] === 'q' || v[0] === 'L'; if (!q && !loading && !saved() && !await PCINFO && !confirm('Get the natural voices? They download about 95 MB once, then work offline, in English and Hindi.')) { no = true; throw Error('The natural voice is not downloaded'); }
     if (!q) await load(); if (my !== run) return;
     const job = make(u.text, v), nx = queue[0], np = nx && plan(nx).natural; if (np) make(nx.text, np).catch(() => {});
-    let late; const a = await (spare && !near ? Promise.race([job, new Promise((_, bad) => late = setTimeout(() => { if (!q) pace(.5); bad(Error('The natural voice is too slow on this device')); }, v[0] === 'L' ? 12000 : q ? 6000 : 4000))]) : job).finally(() => clearTimeout(late)); if (my !== run) return;
+    let late; const a = await (spare && !near ? Promise.race([job, new Promise((_, bad) => late = setTimeout(() => { if (!q) pace(.5); bad(Error('The natural voice is too slow on this device')); }, v[0] === 'L' ? 12000 : v.startsWith('qd') ? 20000 : q ? 6000 : 4000))]) : job).finally(() => clearTimeout(late)); if (my !== run) return;
     const url = URL.createObjectURL(a.blob); out.src = url; out.preservesPitch = !(v[0] === 'L' && u.deep); out.playbackRate = (u.rate || 1) * (v[0] === 'L' && u.deep || 1);
     const ws = [...u.text.matchAll(/\S+/g)]; let w = -1;
     const tick = setInterval(() => { const at = (out.currentTime / a.dur) * u.text.length; let k = w; while (k + 1 < ws.length && ws[k + 1].index <= at) k++; if (k !== w) { w = k; u.onboundary?.({ charIndex: ws[k].index }); } }, 60);
@@ -175,7 +175,9 @@ const Natural = (() => {
     /** Loads the laptop's voice before it is needed; until then this device's voice reads. */
     async lapWarm() { lapRest = Date.now() + 40000; try { await Lap.call('api/say', { body: { ids: [0, 50, 83, 54, 156, 57, 135, 4, 0], voice: 'af_heart' }, raw: true, wait: 40000 }); lapRest = 0; } catch { } return lapOn(); },
     /** Starts the quick voices that are already on this device, before they are needed. */
-    warm() { if (handheld && !near) for (const v of qSaved().slice(0, 2)) qGet(v).catch(() => { }); }, handheld,
+    /** Prepares the next sentence while the present one is being spoken. */
+    ahead(u) { const p = plan(u); if (p.natural && p.natural[0] !== 'L' && (p.natural[0] !== 'q' || qSaved().includes(p.natural))) make(u.text, p.natural).catch(() => { }); },
+    warm() { if (handheld && !near) for (const v of qSaved().sort((a, b) => b.startsWith('qd') - a.startsWith('qd')).slice(0, 2)) qGet(v).catch(() => { }); }, handheld,
     /** Makes one sentence and keeps it on the device. False when it was there already or cannot be made now. */
     async stock(u) {
       const p = plan(Object.assign(u, { quiet: true })), v = p.natural; if (v?.[0] === 'L' && window.AudioEncoder) { if (shelf.has(at(v, u.text))) return 0; const f = await lapPcm(u.text, v); return keepClip(v, u.text, f, f.length / 24000); } if (!v || v[0] !== 'q' || !qSaved().includes(v) || !window.AudioEncoder) return null; const k = at(v, u.text); if (shelf.has(k)) return 0;
