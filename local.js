@@ -80,11 +80,11 @@ const Local = (() => {
       const w = Ogg.writer(24000, { TITLE: p.name, ALBUM: j.name }), cues = [];
       try {
         for (const q of p.paras) {
-          let lines = q; if (j.dir) lines = (await Ear.translate(q, j.dir)).flatMap(t => t.match(/[^.!?\u0964]+[.!?\u0964]*\s*/g) || [t]).map(t => t.trim()).filter(Boolean);
+          let lines = q; if (j.dir) lines = (await Ear.translate(q, j.dir)).flatMap(sents).flatMap(t => breath(t));
           const src = q.join(' ').length;
           for (const t of lines) {
             if (!j.on) throw Error('paused'); const v = Natural.plan({ text: t, lang: hi(t) ? 'hi' : 'en', natural: j.voice || (Natural.handheld ? hi(t) ? 'qd_hi' : 'qd_en' : 'af_heart') }).natural; if (!v) throw Error('no voice for this language on this device');
-            const f = await Natural.clip(t, v), s = w.secs; await w.add(f); cues.push(`${vt(s)} --> ${vt(w.secs)}\n${t}\n`); await w.add(new Float32Array(24000 * .16));
+            const f = await Natural.clip(t, v), s = w.secs; await w.add(Natural.tail(f, t)); cues.push(`${vt(s)} --> ${vt(w.secs)}\n${t}\n`); await w.add(new Float32Array(24000 * (FULL.test(t) ? .16 : /[,;\u2014]$/.test(t) ? .06 : .02)));
             const k = src * t.length / (lines.join('').length || 1); done += k; fresh += k; const left = (Date.now() - t0) / fresh * (total - done) / 60000; j.state = `${Math.floor(done / total * 100)}%, ${p.name} of ${j.parts.length}` + (fresh > 600 ? `, about ${left < 90 ? Math.max(1, Math.round(left)) + ' min' : (left / 60).toFixed(1) + ' hours'} left` : '') + '. Keep this page open'; paint();
           }
           await w.add(new Float32Array(24000 * .35));
@@ -243,7 +243,7 @@ const Auto = (() => {
 
 /** Saves the words of a recording as an ebook. */
 async function wordsToBook(b) {
-  const out = []; for (const p of b.parts) { const k = p.subs && SUB.find(x => p.subs[x]), l = k ? parseSubs(await (await p.subs[k].get()).text(), k).map(s => s.t) : cur?.b === b && b.parts[cur.i] === p ? segs.map(s => s.t) : []; if (!l.length) throw Error(b.parts.length > 1 ? `"${p.name}" has no words yet. Make its read-along first.` : 'This recording has no words yet. Make its read-along first.'); const ps = []; l.forEach((t, i) => { if (i % 8 === 0) ps.push([]); ps.at(-1).push(t); }); out.push((b.parts.length > 1 ? p.name + '\n\n' : '') + ps.map(x => x.join(' ')).join('\n\n')); }
+  const out = []; for (const p of b.parts) { const k = p.subs && SUB.find(x => p.subs[x]), l = whole(k ? parseSubs(await (await p.subs[k].get()).text(), k) : cur?.b === b && b.parts[cur.i] === p ? segs : []).map(s => s.t); if (!l.length) throw Error(b.parts.length > 1 ? `"${p.name}" has no words yet. Make its read-along first.` : 'This recording has no words yet. Make its read-along first.'); const ps = []; l.forEach((t, i) => { if (i % 6 === 0) ps.push([]); ps.at(-1).push(t); }); out.push((b.parts.length > 1 ? p.name + '\n\n' : '') + ps.map(x => x.join(' ')).join('\n\n')); }
   const t = clean(b.title) + ' (words)', body = out.join('\n\n'); if (PC) await addText(t, body); else { await idb('files', 'readwrite', s => s.put(new Blob([body], { type: 'text/plain' }), `Words of recordings/${t}.txt`)); await refresh(); } say('Saved as an ebook');
 }
 /** Links to plain files can come straight to this device when the site allows it. */

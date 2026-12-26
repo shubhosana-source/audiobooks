@@ -37,7 +37,9 @@ async function sounds(t, lang) {
 }
 async function net(p) { const u = new URL(p, location.href), r = await fetch(u); if (r.ok) return r; const z = await fetch(u + '.gz'); if (!z.ok) throw Error('The voice files could not be loaded'); return new Response(z.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'application/wasm' } }); }
 /** Long text is read in pieces so that the first words come quickly. */
-function pieces(t, max) { const out = []; let s = t.trim(); while (s.length > max) { const w = s.slice(0, max); let i = Math.max(...['. ', '! ', '? ', '; ', ': ', ', ', '। ', '— '].map(x => w.lastIndexOf(x) + 1)); if (i < max * .35) i = w.lastIndexOf(' '); if (i < 1) i = max; out.push(s.slice(0, i).trim()); s = s.slice(i).trim(); } if (s) out.push(s); return out; }
+/** When a sentence goes on after this piece, the silence at its end is removed, so only a full stop sounds like one. */
+const FULL = /[.!?:\u0964\u0965\u2026]["'\u201d\u2019)\]]*$/, tail = (f, t, rate = 24000) => { if (FULL.test(t.trim())) return f; let n = f.length; while (n > rate * .1 && Math.abs(f[n - 1]) < .011) n--; return f.slice(0, Math.min(f.length, n + (rate * .05 | 0))); };
+function pieces(t, max) { const out = []; let s = t.trim(); while (s.length > max) { const w = s.slice(0, max); let i = Math.max(...['. ', '! ', '? ', '। '].map(x => w.lastIndexOf(x) + 1)); if (i < max * .35) i = Math.max(...['; ', ': ', ', ', '— '].map(x => w.lastIndexOf(x) + 1)); if (i < max * .35) i = w.lastIndexOf(' '); if (i < 1) i = max; out.push(s.slice(0, i).trim()); s = s.slice(i).trim(); } if (s) out.push(s); return out; }
 async function ids(t, cfg) {
   const hi = cfg.espeak.voice === 'hi'; if (hi) t = t.replace(/[।॥|]+/g, '.').replace(/ॐ/g, 'ओम').replace(/ऽ/g, ''); t = t.replace(/[“”"‘’()\[\]*_]/g, ' ').replace(/\s+/g, ' ');
   let p = ''; for (const b of t.split(/([.,!?;:—]+(?=\s|$))/)) if (/^[.,!?;:—]+$/.test(b)) p = p.trimEnd() + (b[0] === '—' ? ',' : b[0]) + ' '; else if (b.trim()) p += await sounds(b.trim(), cfg.espeak.voice === 'hi' ? 'hi' : 'en-us') + ' ';
@@ -57,8 +59,8 @@ async function run(m) {
   try {
     if (m.ids) return postMessage({ id: m.id, ids: await big(m.text) });
     const low = LOW[m.voice] || 1, { cfg, s } = await get(m.voice); if (m.load) { await ids(cfg.espeak.voice === 'hi' ? 'नमस्ते' : 'Hello', cfg); return postMessage({ id: m.id, ok: true }); }
-    const t0 = performance.now(), clips = [], rate = Math.round(cfg.audio.sample_rate * low), gap = new Float32Array(rate * .16 | 0);
-    for (const t of pieces(m.text, 220)) { if (!/[\p{L}\p{N}]/u.test(t)) continue; const x = await ids(t, cfg), i = cfg.inference, r = await s.run({ input: new ort.Tensor('int64', BigInt64Array.from(x, BigInt), [1, x.length]), input_lengths: new ort.Tensor('int64', BigInt64Array.of(BigInt(x.length)), [1]), scales: new ort.Tensor('float32', Float32Array.of(i.noise_scale, i.length_scale * (low < 1 ? low * 1.14 : 1.06), i.noise_w), [3]) }); clips.push(r.output.data.slice(), gap); r.output.dispose?.(); }
+    const t0 = performance.now(), clips = [], rate = Math.round(cfg.audio.sample_rate * low), gap = t => new Float32Array(rate * (FULL.test(t) ? .16 : .02) | 0);
+    for (const t of pieces(m.text, 220)) { if (!/[\p{L}\p{N}]/u.test(t)) continue; const x = await ids(t, cfg), i = cfg.inference, r = await s.run({ input: new ort.Tensor('int64', BigInt64Array.from(x, BigInt), [1, x.length]), input_lengths: new ort.Tensor('int64', BigInt64Array.of(BigInt(x.length)), [1]), scales: new ort.Tensor('float32', Float32Array.of(i.noise_scale, i.length_scale * (low < 1 ? low * 1.14 : 1.06), i.noise_w), [3]) }); clips.push(tail(r.output.data.slice(), t, rate), gap(t)); r.output.dispose?.(); }
     const all = new Float32Array(clips.reduce((n, c) => n + c.length, 0) || rate / 5 | 0); let at = 0; for (const c of clips) { all.set(c, at); at += c.length; } if (!all.every(Number.isFinite)) throw Error('the voice made a broken sound');
     if (low < 1) { const k = 1 - Math.exp(-2 * Math.PI * 90 / rate); let y = 0; for (let i = 0; i < all.length; i++) { y += k * (all[i] - y); all[i] += y * .25; } } // more chest
     let top = 0; for (const x of all) top = Math.max(top, Math.abs(x)); if (top > .05) for (let i = 0; i < all.length; i++) all[i] *= .9 / top;

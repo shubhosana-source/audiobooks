@@ -62,8 +62,10 @@ $('lapBooks').onclick = async () => {
 async function grab(p) { const b = await Lap.call('media/' + p.split('/').map(encodeURIComponent).join('/'), { raw: true, wait: 900000 }); await navigator.storage?.persist?.(); await idb('files', 'readwrite', s => s.put(b, p)); }
 
 /* ---------- ebook to audiobook with the laptop voice ---------- */
+/** Cuts a sentence that is too long for one breath, at a comma or a joining word if there is one. */
+function breath(t, max = 230) { const out = []; while (t.length > max) { const h = t.slice(0, max); let n = Math.max(...[...h.matchAll(/[;:,\u2014\u060c]\s/g)].map(m => m.index + 1), 0); if (n < 60) n = Math.max(...[...h.matchAll(/\s(?=(?:and|but|or|which|who|that|because|while|\u0914\u0930|\u0932\u0947\u0915\u093f\u0928|\u091c\u094b|\u0915\u093f)\s)/gi)].map(m => m.index), 0); if (n < 60) n = h.lastIndexOf(' '); if (n < 1) n = max; out.push(t.slice(0, n).trim()); t = t.slice(n).trim(); } if (t) out.push(t); return out; }
 function toParts(ss, max = 24000) {
-  const paras = []; for (const s of ss) { if (s.p || !paras.length) paras.push([]); const q = paras.at(-1), last = q.length - 1; if (last >= 0 && (q[last] + ' ' + s.t).length <= 200) q[last] += ' ' + s.t; else q.push(s.t); }
+  const paras = []; for (const s of ss) { if (s.p || !paras.length) paras.push([]); const q = paras.at(-1); for (const t of breath(s.t)) { const last = q.length - 1; if (last >= 0 && (q[last] + ' ' + t).length <= 200) q[last] += ' ' + t; else q.push(t); } }
   const parts = []; let cur = [], n = 0;
   for (const p of paras) { const len = p.join(' ').length, head = /^(chapter|book|part|act|canto|letter|section)\b/i.test(p[0]) && len < 120; if (cur.length && (n + len > max || head && n > max / 4)) { parts.push(cur); cur = []; n = 0; } cur.push(p); n += len; }
   if (cur.length) parts.push(cur); return parts.map((q, i) => ({ name: 'Part ' + String(i + 1).padStart(2, '0'), paras: q }));
@@ -75,7 +77,7 @@ const NAMES = { Danish: 'da', Dutch: 'nl', Finnish: 'fi', French: 'fr', German: 
 function langOf(title, t) { const m = title.match(/\((\w+)\)/g)?.map(x => NAMES[x.slice(1, -1)]).find(Boolean); return m || SCRIPT.find(([, re]) => share(t, re) > .3)?.[0] || 'en'; }
 async function bookText(b) {
   if (b.kind === 'text') { if (cur?.b === b && segs.length) return segs; const p = b.parts[0], f = await p.f.get(); return toSegs(await fileText(f, p.f.ext)); } const all = [];
-  for (const p of b.parts) { const k = p.subs && SUB.find(x => p.subs[x]); if (!k) throw Error(b.parts.length > 1 ? `"${p.name}" has no subtitles yet. Make subtitles first.` : 'This audiobook has no subtitles yet. Make subtitles first.'); parseSubs(await (await p.subs[k].get()).text(), k).forEach((s, i) => all.push({ t: s.t, p: i % 8 === 0 })); }
+  for (const p of b.parts) { const k = p.subs && SUB.find(x => p.subs[x]); if (!k) throw Error(b.parts.length > 1 ? `"${p.name}" has no subtitles yet. Make subtitles first.` : 'This audiobook has no subtitles yet. Make subtitles first.'); all.push(...whole(parseSubs(await (await p.subs[k].get()).text(), k))); }
   return all;
 }
 /** What a translation is named after: a recording's title without its old language and labels, so the new language is never cut off the end. */

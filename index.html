@@ -308,12 +308,17 @@ function parseSubs(txt,ext){
   }
   return out.sort((a,b)=>a.s-b.s);
 }
+// Real sentences: not cut after "Mr." or before a small letter.
+const ABBR=/(?:^|[\s("'\u201c\u2018])(?:Mr|Mrs|Ms|Dr|St|Prof|Sr|Jr|vs|Gen|Col|Capt|Lt|Rev|Hon|e\.g|i\.e|viz|cf|[A-HJ-Z])\.$/,FULL=/[.!?:\u0964\u0965\u2026]["'\u201d\u2019)\]]*$/;
+function sents(t){const out=[];let from=0;for(const m of t.matchAll(/[.!?\u0964\u0965\u2026]+["'\u201d\u2019)\]]*\s+/g)){const z=m.index+m[0].length,b=t.slice(from,m.index+1),n=t.slice(z,z+1);if(/\p{Ll}/u.test(n)||m[0][0]==='.'&&(ABBR.test(b)||/\d/.test(n)&&/\b(?:No|Vol|Fig|p|pp|Ch)\.$/i.test(b)))continue;out.push(t.slice(from,z).trim());from=z}const r=t.slice(from).trim();if(r)out.push(r);return out}
+// Words of a recording come in caption pieces that end anywhere. This puts them back into whole sentences.
+function whole(l){const t=l.map(s=>s.t).join(' ').replace(/\s+/g,' ').trim(),ss=sents(t);if(t.length/(ss.length||1)>500)return l.map((s,i)=>({t:s.t,p:i%24===0}));return ss.map((t,i)=>({t,p:i%6===0}))}
 function toSegs(txt){
   txt=txt.replace(/^\uFEFF/,'').replace(/\r/g,'');
   const a=txt.search(/\*\*\* ?START OF[^\n]*\n/i);if(a>=0)txt=txt.slice(txt.indexOf('\n',a));const z=txt.search(/\*\*\* ?END OF/i);if(z>0)txt=txt.slice(0,z);
   const seg=window.Intl?.Segmenter?new Intl.Segmenter(undefined,{granularity:'sentence'}):null,out=[];
-  for(const p of txt.split(/\n\s*\n/)){const c=p.replace(/-\n(?=\p{Ll})/gu,'').replace(/\s+/g,' ').trim();if(!c)continue;let first=true;
-    const ss=seg?[...seg.segment(c)].map(x=>x.segment):c.match(/[^.!?\u0964]+[.!?\u0964]*\s*/g)||[c];
+  for(const p of txt.replace(/([\p{Ll},;])[ \t]*\n\s*\n\s*(?=\p{Ll})/gu,'$1 ').split(/\n\s*\n/)){const c=p.replace(/-\n(?=\p{Ll})/gu,'').replace(/\s+/g,' ').trim();if(!c)continue;let first=true;
+    const ss=/[.!?\u0964]/.test(c)?sents(c):seg?[...seg.segment(c)].map(x=>x.segment):[c];
     for(let s of ss){s=s.trim();while(s){let n=s.length;if(n>220){n=Math.max(s.lastIndexOf(', ',220)+1,s.lastIndexOf('; ',220)+1);if(n<60)n=s.lastIndexOf(' ',220);if(n<1)n=220}
       const t=s.slice(0,n).trim();s=s.slice(n).trim();if(!t)continue;let i=0;const words=t.split(' ').map(w=>{const o={t:w,s:i};i+=w.length+1;return o});out.push({t,words,p:first&&out.length>0});first=false}}}
   return out;
@@ -448,7 +453,7 @@ $('voice').onclick=$('bVoices').onclick=openVoices;
 let slT;$('sleep').onchange=()=>{clearTimeout(slT);const m=+$('sleep').value;if(m){slT=setTimeout(()=>{stop();$('sleep').value=0;tick()},m*60000);say('Stops in '+m+' minutes')}};
 $('pBack').onclick=()=>{save();$('player').hidden=true;draw()};$('mOpen').onclick=()=>{$('player').hidden=false;loop();tick()};
 $('pDel').onclick=async()=>{const b=cur.b;if(!confirm('Delete "'+b.title+'" from the app? This cannot be undone.'))return;stop();for(const p of b.parts){await idb('files','readwrite',s=>s.delete(p.f.path));for(const x of Object.values(p.subs||{}))await idb('files','readwrite',s=>s.delete(x.path))}cur=null;delete prog[b.key];store('prog',prog);$('player').hidden=$('mini').hidden=true;refresh()};
-if('mediaSession'in navigator)for(const[k,f]of[['play',toggle],['pause',toggle],['seekbackward',()=>skip(-15)],['seekforward',()=>skip(30)],['previoustrack',()=>move(-1)],['nexttrack',()=>move(1)]])try{navigator.mediaSession.setActionHandler(k,f)}catch{}
+if('mediaSession'in navigator)for(const[k,f]of[['play',()=>{if(!playing())toggle()}],['pause',()=>{if(playing())toggle()}],['seekbackward',()=>skip(-15)],['seekforward',()=>skip(30)],['previoustrack',()=>move(-1)],['nexttrack',()=>move(1)]])try{navigator.mediaSession.setActionHandler(k,f)}catch{}
 addEventListener('pagehide',save);document.addEventListener('visibilitychange',()=>{if(document.hidden)save();else loop()});
 addEventListener('keydown',e=>{if($('player').hidden||/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName))return;if(e.key===' '){e.preventDefault();toggle()}if(e.key==='ArrowLeft')skip(-15);if(e.key==='ArrowRight')skip(30);if(e.key==='Escape')$('pBack').click()});
 

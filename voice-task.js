@@ -21,10 +21,12 @@ async function keepVoices() {
   await Promise.allSettled(ALL.map(async v => { const u = `https://huggingface.co/${REPO}/resolve/main/voices/${v}.bin`; if (!await c.match(u)) { const r = await fetch(u); if (r.ok) await c.put(u, r); } }));
 }
 /** The model reads about 500 sounds at a time and silently drops the rest, so long text is read in pieces. */
+/** When a sentence goes on after this piece, the silence at its end is removed, so only a full stop sounds like one. */
+const FULL = /[.!?:\u0964\u0965\u2026]["'\u201d\u2019)\]]*$/, tail = (f, t, rate = 24000) => { if (FULL.test(t.trim())) return f; let n = f.length; while (n > rate * .1 && Math.abs(f[n - 1]) < .011) n--; return f.slice(0, Math.min(f.length, n + (rate * .05 | 0))); };
 function pieces(t, max) {
   const out = []; let s = t.trim();
   while (s.length > max) {
-    const w = s.slice(0, max); let i = Math.max(...['. ', '! ', '? ', '; ', ': ', ', ', '। ', '— '].map(x => w.lastIndexOf(x) + 1));
+    const w = s.slice(0, max); let i = Math.max(...['. ', '! ', '? ', '। '].map(x => w.lastIndexOf(x) + 1)); if (i < max * .35) i = Math.max(...['; ', ': ', ', ', '— '].map(x => w.lastIndexOf(x) + 1));
     if (i < max * .35) i = w.lastIndexOf(' '); if (i < 1) i = max; out.push(s.slice(0, i).trim()); s = s.slice(i).trim();
   }
   if (s) out.push(s); return out;
@@ -69,7 +71,7 @@ async function run(m) {
       let a;
       if (hi) { const ids = tts.tokenizer(await hindi(t), { truncation: true }).input_ids; a = await tts.generate_from_ids(ids, { voice: m.voice }); }
       else a = await tts.generate(t, { voice: m.voice });
-      clips.push(a.audio);
+      clips.push(tail(a.audio, t));
     }
     const all = new Float32Array(clips.reduce((n, c) => n + c.length, 0) || RATE / 5); let at = 0; for (const c of clips) { all.set(c, at); at += c.length; }
     if (!all.every(Number.isFinite)) throw Error('the voice made a broken sound');
