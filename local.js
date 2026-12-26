@@ -1,14 +1,14 @@
 'use strict';
 /* Everything the phone and tablet can do by themselves, without the laptop: listen, translate, and make audiobook files. */
 const Ear = (() => {
-  const KEY = 'ear-1', WHAT = { 'hear-hi': 'Set up listening in Hindi? It downloads about 250 MB once, then works offline. Use Wi-Fi.', hear: 'Set up private listening? It downloads about 77 MB once. After that your voice is understood on this device, also offline.', 'en-hi': 'Set up English to Hindi translation? It downloads about 110 MB once, then works offline.', 'hi-en': 'Set up Hindi to English translation? It downloads about 110 MB once, then works offline.' };
+  const KEY = 'ear-1', WHAT = { cmd: 'Set up quick offline listening for commands? It downloads about 70 MB once, then works without internet. Use Wi-Fi.', 'hear-hi': 'Set up listening in Hindi? It downloads about 250 MB once, then works offline. Use Wi-Fi.', hear: 'Set up private listening? It downloads about 77 MB once. After that your voice is understood on this device, also offline.', 'en-hi': 'Set up English to Hindi translation? It downloads about 110 MB once, then works offline.', 'hi-en': 'Set up Hindi to English translation? It downloads about 110 MB once, then works offline.' };
   let task = null, n = 0, tell = () => { }; const wait = new Map(), saved = k => load(KEY, []).includes(k);
   function post(m, move) {
     if (!task) { task = new Worker('ear-task.js', { type: 'module' }); task.onmessage = e => { const m = e.data; if (m.progress != null) return tell(Math.round(m.progress * 100)); const w = wait.get(m.id); wait.delete(m.id); m.error ? w[1](Error(m.error)) : w[0](m); }; task.onerror = () => { for (const w of wait.values()) w[1](Error('This needs internet the first time')); wait.clear(); task.terminate(); task = null; }; }
     return new Promise((ok, no) => { const id = ++n; wait.set(id, [ok, no]); task.postMessage({ ...m, id }, move || []); });
   }
   async function ensure(k = 'hear', note = say) { if (!saved(k)) { if (!confirm(WHAT[k])) return false; tell = p => note(`Downloading: ${p}%`); await navigator.storage?.persist?.(); } await post({ kind: k, load: true }); tell = () => { }; store(KEY, [...new Set([...load(KEY, []), k])]); return true; }
-  return { saved, ensure, async hear(pcm, lang, times) { const r = await post({ kind: lang === 'hi' ? 'hear-hi' : 'hear', pcm, lang, times }, [pcm.buffer]); return times ? r.chunks || [] : r.text.trim().replace(/^[\[(][^\])]*[\])]$/, ''); }, async translate(texts, dir) { return (await post({ kind: dir, texts })).texts; } };
+  return { saved, ensure, offline: lang => saved(lang === 'hi' ? 'hear-hi' : 'cmd') || lang !== 'hi' && saved('hear'), async hear(pcm, lang, times) { const r = await post({ kind: lang === 'hi' ? 'hear-hi' : !times && saved('cmd') ? 'cmd' : 'hear', pcm, lang, times }, [pcm.buffer]); return times ? r.chunks || [] : r.text.trim().replace(/^[\[(][^\])]*[\])]$/, ''); }, async translate(texts, dir) { return (await post({ kind: dir, texts })).texts; } };
 })();
 
 /* ---------- Ogg Opus: writing small audiobook files, and cutting a piece out of a long one ---------- */

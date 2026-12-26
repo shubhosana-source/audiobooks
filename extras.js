@@ -260,13 +260,51 @@ async function streamBook1(d, o) { await streamBook(d); if (o.talk) { stop(); ti
 /** Small mishearings of the listener on this device, put right before a command is read. */
 function mend(t) {
   t = t.replace(/\b(?:osha|ocho|oshow|oh ?show|oso|asho|osh oh)\b/gi, 'Osho').replace(/\b(?:geetha|gitah|keeta|guitar) (?=darshan)/gi, 'Geeta ').replace(/\b(?:sloka|shlok|shloker|schloker|schloka|shlocker|slowka|sholka)s?\b/gi, 'shlokas').replace(/\bu ?tube\b/gi, 'YouTube');
-  if (t.trim().split(/\s+/).length <= 4) t = t.replace(/^\W*(?:paws|pons|pores|pours|pose|pas|paus|pawse|cause)\b/i, 'pause').replace(/^\W*(?:resumed|rezoom|the zoom)\b/i, 'resume').replace(/^\W*(?:plate|played|clay|pray)\b/i, 'play').replace(/^\W*(?:speed app|speeder|speed of)\b/i, 'speed up').replace(/^\W*(?:slowed|slow) (?:town|done)\b/i, 'slow down');
+  if (t.trim().split(/\s+/).length <= 4) t = t.replace(/^\W*(?:paws|paz|pass|pons|pores|pours|pose|pas|paus|pawse|cause)\b/i, 'pause').replace(/^\W*(?:resumed|rezoom|the zoom)\b/i, 'resume').replace(/^\W*(?:plate|played|clay|pray)\b/i, 'play').replace(/^\W*(?:speed app|speeder|speed of)\b/i, 'speed up').replace(/^\W*(?:slowed|slow) (?:town|done)\b/i, 'slow down');
   return t;
+}
+/* ---- names of scriptures, found by how they sound ---- */
+const SCR = [['ashtavakra', 'Ashtavakra Gita', 'Ashtavakra Gita', 'ashtavakra_all'], ['avadhuta', 'Avadhuta Gita', 'Avadhuta Gita', 'avadhuta_all'], ['ribhu', 'Ribhu Gita', 'Ribhu Gita', 'ribhu_all'], ['bhagavad', 'Bhagavad Gita', 'Bhagavad Gita', 'gita_all'], ['bhagwat', 'Bhagavad Gita', 'Bhagavad Gita', 'gita_all'], ['kabir', 'Kabir', 'Kabir Vani (Hindi)', 'kabir_all'], ...['Isha', 'Kena', 'Katha', 'Mundaka', 'Mandukya', 'Taittiriya', 'Aitareya', 'Chandogya', 'Shvetashvatara'].map(n => [n.toLowerCase(), n + ' Upanishad', 'Upanishads', 'upanishads_mukhya', n])];
+const bySound = s => s.toLowerCase().normalize('NFKD').replace(/[^a-z]/g, '').replace(/sh|ch|z|x/g, 's').replace(/ph/g, 'f').replace(/[wb]/g, 'v').replace(/[gcq]/g, 'k').replace(/d/g, 't').replace(/m/g, 'n').replace(/[aeiouyh]/g, '').replace(/(.)\1+/g, '$1');
+function alike(a, b) { if (!a || !b) return 0; let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1])); p = q; } return 1 - p[b.length] / Math.max(a.length, b.length); }
+/** What the small listener tends to write for these names. */
+const ODD = { 'a secret': 0, 'asthma': 0, 'asthma cre': 0, 'astra vacuum': 0, 'avenue de guida': 1, 'avit you to': 1, 'average ure': 1, 'other duta': 1, 'bag of ed': 3, 'bag of it': 3, 'bug of it': 3, 'bag of': 3, 'cabular': 5, 'caveat': 5, 'cabin': 5, 'cover': 5, 'cabinet': 5, 'cathar': 8, 'catholic': 8 };
+const SPELT = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
+/** "open Ashtavakra Gita chapter 2": which scripture was meant, where in it, and how sure that is. */
+function named(t) {
+  t = t.trim().replace(/[.!?,\u0964]+$/, '').replace(/^(?:please|can you|could you|okay|ok|now)[ ,]+/i, '').replace(/^open(?=[a-z]{4})/i, 'open ').replace(/\be?up[aeiou]*n[aeiou]*sh?[aeiou]* ?[aeiou]?ds?\b|\by?up[ai]n[aeiou]*sh?[aeiou]*ds?\b/gi, 'upanishad').replace(/([a-z])(g[ie]+ta)\b/gi, '$1 $2'); const m = t.match(/^(open|opened|show|go to|take me to|read|play|start|recite|chant)\s+(?:me\s+|up\s+|the\s+|my\s+)*(.+)$/i); if (!m) return null;
+  let q = m[2].toLowerCase().replace(/\b(twenty|thirty|forty|fifty|sixty|seventy)(?:[ -](one|two|three|four|five|six|seven|eight|nine))?\b/g, (_, a, b) => ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy'].indexOf(a) * 10 + 20 + (b ? SPELT.indexOf(b) : 0)).replace(/[a-z]+/g, w => SPELT.includes(w) ? SPELT.indexOf(w) : w); const n = q.match(/\d+/g)?.map(Number) || [];
+  q = q.replace(/\d+/g, ' ').replace(/\b(?:chapter|verse|shlokas?|sloka|part|and|from|number|dohas?|vani|scripture)\b/g, ' '); const key = q.replace(/[^\p{L}\p{M}]+/gu, ' ').trim(), out = (s, how) => ({ s, how, n, verb: m[1].toLowerCase(), key }), known = load('heardAs', {})[key];
+  if (known) { const s = SCR.find(s => s[1] === known); if (s) return out(s, 1); }
+  const git = /\b(?:g[ie]+th?a|g[ie]+ta|k[ie]+ta|geetha|gitah)\b/, upa = /\bu?pan[ie]*sh?[aeiou]*[dt]s?\b/, tail = git.test(key) || upa.test(key), core = key.replace(git, ' ').replace(upa, ' ').trim();
+  if (!core) return git.test(key) ? out(SCR[3], 1) : upa.test(key) ? out(['upanishads', 'the Upanishads', 'Upanishads', 'upanishads_mukhya'], 1) : null;
+  const odd = ODD[core] ?? (/^av(?:er|en|it|id|ad|at)/.test(core) ? 1 : null); if (odd != null && (tail || /^(?:open|show|go|take)/i.test(m[1]))) return out(SCR[odd], tail ? .85 : .7);
+  if (core.length > 24 || /^(?:settings?|menu|page|home)$/.test(core)) return null; const a = bySound(core); let top = null;
+  for (const s of SCR) { const b = bySound(s[0]), up = !!s[4]; let how = core === s[0] ? 1 : b.length < 4 || a.length < 3 ? (b === a && (tail || !up) ? .9 : 0) : Math.max(alike(a, b), tail ? 0 : alike(a, b + (up ? 'pnst' : 'kt'))); if (tail && up !== upa.test(key)) how *= .8; if (Math.min(a.length, b.length) < 5 && !tail && a !== b) how = Math.min(how, .7); if (!top || how > top.how) top = { s, how }; }
+  return top.how >= .55 ? out(top.s, top.how) : null;
+}
+/** True when a line that was heard makes sense as a command here. The listener offers several guesses. */
+function sure(t) { t = mend(t.trim()); const r = rule(t); return /^(?:next|previous|save|explain|read|play|recite) (?:this |the )?(?:verse|shlokas?)\W*$/i.test(t) || !!(r && !['play', 'find', 'voice'].includes(r.do)) || named(t)?.how >= .75 || !!(r?.do === 'play' && best(r.q, .75)); }
+async function openScripture(x, o) {
+  const [, name, scripture, key, up] = x.s; $('player').hidden = true; go('shlok'); await Shl.has(''); const E = Shl.E, mine = () => E.shlokas.filter(s => s.scripture === scripture && (!up || s.ref.startsWith(up + ' '))), num = s => (s.ref.match(/[\d.]+$/) || [''])[0], [ch, no] = x.n;
+  const pick = l => { const w = ch ? no ? `${ch}.${no}` : `${ch}` : ''; return w ? l.find(s => num(s) === w) || (!no && l.find(s => num(s).startsWith(w + '.'))) : l.find(s => !E.state.masteredIds?.includes?.(s.id)) || l[0]; };
+  const show = () => { const s = pick(mine()); if (!s) return { text: ch ? `I could not find that verse in ${name}.` : `${name} is not on this device yet.` }; Shl.show(s.id); if (/^(?:read|play|recite|chant|start)$/.test(x.verb)) { Shl.hold(); return { text: `${name} ${num(s)}.`, go: true }; } return { text: `${name} ${num(s)}.`, keep: false }; };
+  if (key === 'gita_all' && ch) { if (await Shl.gita(ch, no || 1)) return /^(?:open|opened|show|go|take)/.test(x.verb) ? { text: `${name} ${ch}.${no || 1}.`, keep: false } : (Shl.hold(), { text: '', go: true }); return { text: 'That verse is not on this device yet.' }; }
+  const r = show(), few = mine().length < (up ? 8 : 25); if (!few) return r; if (!navigator.onLine) return { text: `${mine().length ? 'Only a few verses' : 'No verses'} of ${name} are on this device. Connect to the internet once to get the rest.`, keep: false };
+  return choose(`${mine().length ? 'Only a few verses' : 'No verses'} of ${name} are on this device. Shall I download the rest?`, async () => { o.note(`Getting ${name}...`); const c = E.catalog.find(c => c.key === key); await c.download(); return show().text ? { ...show(), text: `${name} is ready.` } : { text: 'It could not be downloaded now. Try again later.' }; }, () => r.go ? r : { text: 'Okay.', keep: false }, o);
+}
+/** Asks a yes or no question, by voice and with two buttons. */
+function choose(text, yes, no, o) {
+  asking = { yes: () => { asking = null; o.hits.textContent = ''; return yes(); }, no: () => { asking = null; o.hits.textContent = ''; return no(); } };
+  o.hits.replaceChildren(el('div', { className: 'row' }, ...['Yes', 'No'].map((t, i) => el('button', { type: 'button', className: i ? '' : 'pri', textContent: t, onclick: () => { Talk.hush(); Talk.run(t, true); } })))); return { text, more: true };
 }
 async function command(t, o) {
   if (o.talk) t = mend(t);
   if (asking && o.talk) { const a = asking; if (QUIT.test(t.trim())) { asking = null; o.hits.textContent = ''; return { text: 'Okay.' }; } if (YES.test(t.trim())) return a.yes(); if (NO.test(t.trim())) return a.no(); asking = null; }
-  const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs; if (r && !(r.do === 'play' && !best(r.q) && !byOsho(r.q) && !r.online && await AI.ready() && r.q.split(' ').length > 6)) return act(r, o);
+  const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs;
+  const x = (!r || ['play', 'goto', 'verse'].includes(r.do)) && !(r?.do === 'play' && /^(?:play|listen|start)/i.test(t) && best(r.q, .75)) && !(r?.do === 'goto' && r.v !== 'shlok') && named(t);
+  if (x && x.how >= .75) return openScripture(x, o);
+  if (x && o.talk && r?.do !== 'goto' && !(r?.do === 'play' && best(r.q, .75)) && (x.how >= .65 || /^(?:open|show|go|take)/.test(x.verb))) return choose(`Did you mean ${x.s[1]}?`, () => { store('heardAs', { ...load('heardAs', {}), [x.key]: x.s[1] }); return openScripture(x, o); }, () => r ? act(r, o) : { text: 'Okay. Please say it again.', more: true }, o); if (r && !(r.do === 'play' && !best(r.q) && !byOsho(r.q) && !r.online && await AI.ready() && r.q.split(' ').length > 6)) return act(r, o);
   if (!r && !o.talk && t.split(/\s+/).length < 5 && !/\?$/.test(t)) { draw(); return act({ do: 'find', q: t }, o); } // plain title or author: library above, free books below
   if (o.talk ? !await AI.ready() : !await AI.ensure(o.note)) { if (o.talk) { const b = best(t, .75) || byOsho(t); if (b) return act({ do: 'play', b }, o); if (navigator.onLine && /^(?:who|what|when|where|why|how|tell me about|क्या|कौन)\b/i.test(t)) return act({ do: 'google', q: t.replace(/^(?:who|what) (?:is|was|are|were) |^tell me about |\?$/gi, '') }, o); return { text: 'I know commands like play, pause, faster, find, Google and related scriptures. For open questions, set up the offline AI in my settings, or connect the laptop.' }; } return act({ do: 'find', q: r?.q || t }, o); }
   o.note('Thinking...');

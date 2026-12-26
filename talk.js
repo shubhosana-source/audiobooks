@@ -4,7 +4,7 @@ const Talk = (() => {
   const PHRASES = ['hey guru', 'hey krishna', 'hey arjuna', 'hey buddha', 'wake up socrates', 'hey plato', 'hey deadpool'];
   // The studio voice and YouTube belong to a linked laptop, so they are only offered once there is one.
   const mine = () => !!(PC || Lap.cfg), base = 'hey guru, hey krishna, wake up socrates';
-  const DEF = { wake: false, words: base + (load('laptop', null) || location.port === '8791' ? ', hey deadpool' : ''), voice: 'studio', lang: 'en', speak: true };
+  const DEF = { wake: false, words: base + (load('laptop', null) || location.port === '8791' ? ', hey deadpool' : ''), voice: load('laptop', null) || location.port === '8791' ? 'studio' : 'quick', lang: 'en', speak: true, ears: 'fast' };
   let set = { ...DEF, ...load('talk', {}) }; if (set.words === 'hey deadpool, wake up deadpool') set.words = DEF.words; let mic = null, rec = null, mode = 'idle', busy = false, mouth = null, heldBook = false, cmdT, turn = 0, warm = false;
   const near = () => PC || Lap.info, state = t => $('tkState').textContent = t, keepSet = o => { set = { ...set, ...o }; store('talk', set); };
   const squash = t => t.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
@@ -14,11 +14,13 @@ const Talk = (() => {
   /** What was asked after the wake phrase ('' for the phrase alone), or null when it was not said near the start. */
   function woke(text) {
     // The small listener on this device often spells "Guru" as "Gear Roo", and may join it to the next word.
-    text = text.replace(/^(\W*(?:hey|hay|hi|he)\W+)(?:g(?:ea|ee|e|u|oo|i|ue)r+\W*r?(?:oo|ou|u)|goo\W*roo|your\W+room?(?=\W))/i, '$1guru ');
+    text = text.replace(/^\W*(?:hey|hay|hi|he)\W*(?:g(?:[yh]?(?:ea|ee|e|u|oo|i|ue|o)|y)r+\W*r?(?:oo|ou|u|y|i|o)|goo\W*roo|your\W+room?(?=\W))(?![a-z]*(?:l|t|d)\b)/i, 'hey guru ');
     const ws = text.trim().split(/\s+/);
     for (const w of set.words.split(',').map(squash).filter(x => x.length > 3)) for (let from = 0; from < Math.min(3, ws.length); from++) for (let n = 1; n <= 5 && from + n <= ws.length; n++) {
       const s = squash(ws.slice(from, from + n).join('')); if (s[0] === w[0] && Math.abs(s.length - w.length) <= 2 && dist(s, w) <= (w.length > 9 ? 2 : 1)) return ws.slice(from + n).join(' ').replace(/^[\s,.!?-]+/, '');
     }
+    // "Hey Gary paws", "Hey you're room next verse": a near miss of the name counts when a real command follows it.
+    if (/^he[iy]?$|^hay$/i.test(squash(ws[0] || '')) && /\bguru\b/i.test(set.words)) for (let n = 1; n <= 2 && n + 1 < ws.length; n++) { const w = squash(ws[1]), rest = ws.slice(1 + n).join(' ').replace(/^[\s,.!?-]+/, ''); if (/^(?:g|you?r|yor|kur|cur)/.test(w) && sure(rest)) return rest; }
     return null;
   }
 
@@ -32,12 +34,12 @@ const Talk = (() => {
       else { this.buf.push(k); this.still = loud ? 0 : this.still + 1; if (this.still > 90 || this.buf.length > 1500) { const n = this.buf.reduce((a, x) => a + x.length, 0), o = new Int16Array(n); let p = 0; for (const x of this.buf) for (const y of x) o[p++] = Math.max(-1, Math.min(1, y)) * 32767; this.buf = null; this.port.postMessage(o.buffer, [o.buffer]); } }
       return true; } });`;
   async function openMic(stream) {
-    if (mic) return; if (!stream && !navigator.mediaDevices?.getUserMedia) throw Error('The microphone only works on the laptop page or on the secure (https) version of this player.');
+    if (mic) return; const test = !!stream; if (!stream && !navigator.mediaDevices?.getUserMedia) throw Error('The microphone only works on the laptop page or on the secure (https) version of this player.');
     stream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).catch(e => { throw Error(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this page, then try again.' : 'No microphone was found.'); });
     const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORK], { type: 'text/javascript' }))); await c.resume();
     const n = new AudioWorkletNode(c, 'cut'), s = c.createMediaStreamSource(stream); s.connect(n); n.connect(new GainNode(c, { gain: 0 })).connect(c.destination);
     n.port.onmessage = e => { if (e.data === 'start') { if (mode === 'ask') { clearTimeout(cmdT); state('Listening...'); } return; } utter(e.data); };
-    mic = { c, s, n, stream };
+    mic = { c, s, n, stream, test };
   }
   // The voice stops whatever is being heard, a book or a verse, and later continues the same one.
   const live = () => playing() || Shl.on, halt = () => { if (Shl.on) Shl.pause(); if (playing()) { stop(); tick(); } }, again = () => { if (Shl.held) Shl.play(); else if (cur?.ready && !playing()) toggle(); };
@@ -57,7 +59,18 @@ const Talk = (() => {
     r.onend = () => { if (rec !== r) return; if (!busy && !document.hidden && bad < 4 && (set.wake || mode === 'ask')) setTimeout(() => { if (rec === r && !busy) try { r.start(); } catch { } }, 250); else if (!busy) rec = null; };
     r.start();
   }
-  async function ears(stream) { if (!PC && !Lap.info && Lap.cfg) await Lap.connect(); if (near() || stream || Ear.saved(set.lang === 'hi' ? 'hear-hi' : 'hear')) { if (!near()) Ear.ensure(set.lang === 'hi' ? 'hear-hi' : 'hear').catch(() => { }); await openMic(stream); } else browserEars(); }
+  /** With internet, Chrome's own listening is much quicker and knows more names than the small listener on this device. */
+  let slow = false; addEventListener('online', () => slow = false);
+  const fast = () => !near() && set.ears !== 'device' && !slow && navigator.onLine && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  function hearOnce() {
+    closeMic(); const r = rec = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); let got = false; r.lang = set.lang === 'hi' ? 'hi-IN' : 'en-IN'; r.interimResults = true; r.maxAlternatives = 5;
+    r.onspeechstart = () => clearTimeout(cmdT);
+    r.onresult = e => { if (rec !== r || got) return; clearTimeout(cmdT); const x = e.results[e.results.length - 1]; $('tkYou').textContent = `"${x[0].transcript}"`; if (!x.isFinal) return; got = true; rec = null; const l = [...x].map(a => a.transcript); heard(l.find(sure) || l[0]); };
+    r.onerror = e => { if (rec !== r) return; if (/^(?:not-allowed|audio-capture)$/.test(e.error)) { rec = null; reply('The microphone is blocked. Allow it for this page, then try again.'); rest(); } else if (/^(?:network|service-not-allowed|language-not-supported)$/.test(e.error)) { rec = null; slow = true; if (!Ear.offline(set.lang)) { reply('Listening needs internet, or the private listening in my settings.'); rest(); } else ears().then(() => { reply('Please say that again.'); listen(); }, x => { reply(x.message); rest(); }); } };
+    r.onend = () => { if (rec !== r) return; rec = null; if (!got && mode === 'ask' && !busy) { reply('I did not hear anything. Tap the microphone and try again.'); rest(); } };
+    r.start();
+  }
+  async function ears(stream) { if (!PC && !Lap.info && Lap.cfg) await Lap.connect(); if (near() || stream || Ear.offline(set.lang)) { if (!near()) { const k = set.lang === 'hi' ? 'hear-hi' : Ear.saved('cmd') || !Ear.offline(set.lang) ? 'cmd' : 'hear'; if (k === 'hear' && navigator.onLine && !load('cmdAsked', 0)) { store('cmdAsked', 1); if (await Ear.ensure('cmd').catch(() => false)) say('Quick offline listening is ready'); } else Ear.ensure(k).catch(() => { }); } await openMic(stream); } else browserEars(); }
 
   /* ---- conversation ---- */
   async function heard(text) {
@@ -66,20 +79,25 @@ const Talk = (() => {
     else { const w = woke(text); if (w !== null) { if (w.length < 3) return listen(); text = w; } }
     await run(text, true);
   }
-  function listen() { mode = 'ask'; state('Listening...'); $('tkMic').classList.add('on'); clearTimeout(cmdT); cmdT = setTimeout(() => { if (mode === 'ask' && !busy) { reply(''); rest(); } }, 9000); }
-  function rest() { mode = 'idle'; clearTimeout(cmdT); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); }
+  function listen() { mode = 'ask'; state('Listening...'); if (!mic?.test && fast()) try { hearOnce(); } catch { slow = true; ears().catch(e => reply(e.message)); } $('tkMic').classList.add('on'); clearTimeout(cmdT); cmdT = setTimeout(() => { if (mode === 'ask' && !busy) { reply(''); rest(); } }, 9000); }
+  function rest() { mode = 'idle'; clearTimeout(cmdT); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); else if (!mic && !rec && !document.hidden && navigator.userActivation?.hasBeenActive && Ear.offline(set.lang)) ears().then(() => { if (mode === 'idle' && !busy) state(`Say "${set.words.split(',')[0].trim()}"`); }, () => { }); }
   function chime() { const c = new AudioContext(), o = new OscillatorNode(c, { frequency: 660 }), g = new GainNode(c, { gain: .08 }); o.connect(g).connect(c.destination); o.start(); o.frequency.setValueAtTime(880, c.currentTime + .09); g.gain.setTargetAtTime(0, c.currentTime + .16, .03); setTimeout(() => c.close(), 500); }
   const show = () => { $('tk').hidden = false; }, reply = t => { $('tkSay').textContent = t; };
   async function run(text, loud) {
     busy = true; clearTimeout(cmdT); deaf(true); const my = ++turn; show(); $('tkYou').textContent = `"${text}"`; reply(''); $('tkHits').textContent = ''; state('Thinking...'); const was = heldBook || live(), at = cur; halt();
     let r; try { r = await command(text, { talk: true, was, hits: $('tkHits'), note: reply }); } catch (e) { r = { text: e.message }; }
     if (my !== turn) return; reply(r.text || ''); let resume = !r.more && (r.go || (r.keep !== false && was && cur === at));
-    heldBook = !!r.more && was; if (r.text && set.speak && loud) { state('Speaking...'); await speakOut(r.text); if (my !== turn) return; }
+    heldBook = !!r.more && was; if (r.text && set.speak && loud && !(r.go && !near())) { state('Speaking...'); await speakOut(r.text); if (my !== turn) return; }
     if (resume) again();
-    busy = false; deaf(false); if (r.more && loud && (mic || rec)) listen(); else rest(); if (rec) try { rec.start(); } catch { }
+    busy = false; deaf(false); if (r.more && loud && (mic || rec || fast())) listen(); else rest(); if (rec) try { rec.start(); } catch { }
     return r;
   }
   function hush() { turn++; mouth?.(); mouth = null; busy = false; deaf(false); }
+  /** The device's own voice starts at once; the natural voice needs a few seconds to prepare on a phone. */
+  function quick(t) {
+    if (set.voice === 'natural' || near()?.talk) return null; const l = /[\u0900-\u097F]/.test(t) ? 'hi' : 'en', a = window.speechSynthesis?.getVoices().filter(v => v.lang.toLowerCase().startsWith(l) && (v.localService || navigator.onLine)) || [], v = a.find(v => /[-_]in/i.test(v.lang) && v.localService) || a.find(v => v.localService) || a[0];
+    if (!v) return null; const u = new SpeechSynthesisUtterance(t); u.voice = v; u.lang = v.lang; return u;
+  }
   async function speakOut(text) {
     const my = turn, bits = text.replace(/https?:\S+/g, '').match(/[^.!?\u0964]+[.!?\u0964]*\s*/g)?.map(s => s.trim()).filter(Boolean) || [], hindi = /[\u0900-\u097F]/, lines = []; for (const b of bits) if (lines.length && (lines.at(-1) + b).length < 90) lines[lines.length - 1] += ' ' + b; else lines.push(b);
     const studio = set.voice === 'studio' && near()?.talk, c = studio ? new AudioContext() : null;
@@ -88,6 +106,7 @@ const Talk = (() => {
       for (let i = 0; i < lines.length && my === turn; i++) {
         const b = await next; next = i + 1 < lines.length ? get(lines[i + 1]) : null; if (my !== turn) return;
         if (b && b.byteLength > 1000) { const a = new Int16Array(b, 4), f = Float32Array.from(a, x => x / 32768), ab = new AudioBuffer({ length: f.length, sampleRate: new DataView(b).getInt32(0, true) }); ab.copyToChannel(f, 0); const s = new AudioBufferSourceNode(c, { buffer: ab }); s.connect(c.destination); if (Talk.tap) s.connect(Talk.tap(c)); await new Promise(ok => { s.onended = ok; mouth = () => { s.stop(); ok(); }; s.start(); }); }
+        else if (quick(lines[i])) await new Promise(ok => { const u = quick(lines[i]); u.onend = u.onerror = ok; mouth = () => { speechSynthesis.cancel(); ok(); }; speechSynthesis.speak(u); });
         else await new Promise(ok => { const u = utter1(lines[i], hindi.test(lines[i]) ? 'hi' : 'en'); u.onend = u.onerror = ok; mouth = () => { Natural.cancel(); ok(); }; Natural.speak(u); });
       }
     } finally { c?.close(); mouth = null; }
@@ -96,16 +115,16 @@ const Talk = (() => {
   /* ---- panel ---- */
   const TRYS = ['Play Osho Geeta Darshan', 'Search YouTube for Meditations by Marcus Aurelius', 'Find me the book Siddhartha', 'What did he just say?', 'Which scriptures are related to this?', 'Google this phrase', 'Speed up', 'Go back 2 minutes', 'Sleep in 30 minutes'];
   function open() { show(); if (!$('tkSay').textContent && !busy) { reply('What would you like to hear?'); $('tkHits').replaceChildren(el('div', { className: 'chips' }, ...TRYS.filter(t => mine() || !/YouTube/.test(t)).map(t => el('button', { type: 'button', textContent: t, onclick: () => run(t, true) })))); } if (mode !== 'ask' && !busy) rest(); Lap.connect().then(ok => { if (ok && Lap.info.talk && !warm) { warm = true; Lap.call('api/hear', { body: new Blob([new Int16Array(16000)]), type: 'application/octet-stream', wait: 90000 }).catch(() => { }); if (set.voice === 'studio') Lap.call('api/speak', { body: { text: 'Hello there.' }, raw: true, wait: 90000 }).catch(() => { }); } }); }
-  async function tap() { if (busy) { hush(); rest(); return; } if (mode === 'ask') return rest(); try { await ears(); if (live()) { heldBook = true; halt(); } listen(); } catch (e) { reply(e.message); } }
+  async function tap() { if (busy) { hush(); rest(); return; } if (mode === 'ask') return rest(); try { if (!fast()) await ears(); if (live()) { heldBook = true; halt(); } listen(); } catch (e) { reply(e.message); } }
   function opts() {
     const o = $('tkOpts'); if (!o.hidden) { o.hidden = true; return; } o.hidden = false; const n = near(), check = (k, t, f) => el('label', {}, el('input', { type: 'checkbox', checked: set[k], onchange: async e => { keepSet({ [k]: e.target.checked }); await f?.(e.target); } }), t);
     const pick = (k, t, l) => { const s = el('select', { onchange: () => { keepSet({ [k]: s.value }); if (rec) { closeMic(); if (set.wake) ears().catch(() => { }); } } }, ...l.map(([v, x]) => el('option', { value: v, textContent: x }))); s.value = set[k]; if (s.selectedIndex < 0) s.selectedIndex = 0; return el('label', {}, t, s); };
     const has = p => set.words.split(',').map(x => x.trim().toLowerCase()).includes(p), chips = () => el('div', { className: 'chips' }, ...PHRASES.filter(p => mine() || has(p) || !/deadpool/.test(p)).map(p => { const b = el('button', { type: 'button', textContent: p.replace(/\b\w/g, c => c.toUpperCase()), onclick: () => { const l = set.words.split(',').map(x => x.trim()).filter(Boolean), n = has(p) ? l.filter(x => x.toLowerCase() !== p) : [...l, p]; if (!n.length) return say('Keep at least one phrase'); keepSet({ words: n.join(', ') }); w.value = set.words; b.setAttribute('aria-pressed', has(p)); b.className = has(p) ? 'pri' : ''; if (mode !== 'ask' && !busy) rest(); } }); b.className = has(p) ? 'pri' : ''; b.setAttribute('aria-pressed', has(p)); return b; }));
     const w = el('input', { value: set.words, ariaLabel: 'Wake phrases', onchange: () => { keepSet({ words: w.value.trim() || DEF.words }); w.value = set.words; rest(); } });
-    o.replaceChildren(check('wake', 'Wake up when I say the phrase', async b => { try { if (set.wake) await ears(); rest(); } catch (e) { b.checked = false; keepSet({ wake: false }); reply(e.message); } }), el('div', {}, el('p', { textContent: 'Wake phrases. Tap to turn one on or off.' }), chips()), el('label', {}, 'Your own phrases, separated by commas', w), pick('voice', 'Voice', [...mine() ? [['studio', `${n?.talk || 'Deadpool'} from Voice Studio (needs the laptop)`]] : [], ['natural', 'Natural voice from this device']]), pick('lang', 'I speak', [['en', 'English'], ['hi', 'Hindi']]), check('speak', 'Answer out loud'),
+    o.replaceChildren(check('wake', 'Wake up when I say the phrase', async b => { try { if (set.wake) await ears(); rest(); } catch (e) { b.checked = false; keepSet({ wake: false }); reply(e.message); } }), el('div', {}, el('p', { textContent: 'Wake phrases. Tap to turn one on or off.' }), chips()), el('label', {}, 'Your own phrases, separated by commas', w), pick('voice', 'Voice', [...mine() ? [['studio', `${n?.talk || 'Deadpool'} from Voice Studio (needs the laptop)`]] : [], ['quick', 'Device voice, answers fastest'], ['natural', 'Natural voice, slower to start']]), pick('lang', 'I speak', [['en', 'English'], ['hi', 'Hindi']]), n ? '' : pick('ears', 'Listening', [['fast', 'Fastest. Uses Google when online'], ['device', 'Private. Only on this device, slower']]), check('speak', 'Answer out loud'),
       n || AI.saved() ? '' : btn('Set up the offline AI for open questions', async e => { try { if (await AI.ensure(t => e.target.textContent = t)) { opts(); opts(); say('The offline AI is ready'); } } catch (x) { say(x.message); } }),
-      n || Ear.saved('hear') ? '' : btn('Set up private listening on this device', async e => { try { if (await Ear.ensure('hear', t => e.target.textContent = t)) { closeMic(); opts(); opts(); say('Private listening is ready'); } } catch (x) { say(x.message); } }),
-      el('p', { className: 'dim', textContent: (n ? 'Your voice is understood on your own laptop and goes nowhere else.' : Ear.saved('hear') ? 'Your voice is understood on this device and goes nowhere else.' : 'Without the laptop, this browser sends your voice to its maker to understand it, for example Google in Chrome.') + ' The wake phrase works only while this page is open on the screen.' }));
+      n || Ear.saved('cmd') ? '' : btn('Set up quick offline listening', async e => { try { if (await Ear.ensure('cmd', t => e.target.textContent = t)) { closeMic(); opts(); opts(); say('Quick offline listening is ready'); } } catch (x) { say(x.message); } }),
+      el('p', { className: 'dim', textContent: (n ? 'Your voice is understood on your own laptop and goes nowhere else.' : set.ears === 'device' && Ear.offline(set.lang) ? 'Your voice is understood on this device and goes nowhere else.' : Ear.offline(set.lang) ? 'The wake phrase is always understood on this device. When you tap the microphone with internet on, this browser sends what you say to its maker, for example Google in Chrome. Without internet everything stays here.' : 'Without the laptop, this browser sends your voice to its maker to understand it, for example Google in Chrome.') + ' The wake phrase works only while this page is open on the screen.' }));
   }
   function setup() {
     icon($('tkMic'), 'mic'); icon($('tkSet'), 'more'); icon($('tkX'), 'down'); $('tkMic').onclick = tap; $('tkSet').onclick = opts;
