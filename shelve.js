@@ -61,15 +61,19 @@ const Both = (() => {
     if (PC || busy || document.hidden || !Lap.cfg || !dirs.length || locked.includes(dirs[0]) || !await Shelve.can(dirs[0])) return 0; busy = true; fault = ''; let n = 0;
     try {
       if (!Lap.info && !await Lap.connect()) { fault = 'The laptop did not answer. Keep it on, with the player open, on the same Wi-Fi.'; return 0; }
+      if (!load('bothSeed', 0)) { // audiobooks made here before the laptop was linked are sent once too
+        const all = []; await walk(dirs[0], '', all); store('bothOut', [...new Set([...load('bothOut', []), ...all.map(f => f.path).filter(p => / - read aloud\/[^\/]+\.\w+$/.test(p))])]); store('bothSeed', 1);
+      }
       const drop = p => store('bothOut', load('bothOut', []).filter(x => x !== p));
       for (const p of load('bothOut', [])) {
         const f = await Shelve.read(p); if (!f?.size) { drop(p); continue; } const r = await Lap.call('api/has', { body: { path: p } }); if (!r.ok || r.size) { drop(p); continue; } // the laptop has it, or another book of that name
         await Lap.call('api/keep?path=' + encodeURIComponent(p), { body: f, type: 'application/octet-stream', wait: 900000 }); drop(p);
       }
-      if (load('pending', []).length) return 0; // this device is still collecting its own order
+      const wait = load('pending', []), refs = wait.filter(p => p.ref).map(p => p.ref), jobs = refs.length ? await Lap.call('api/jobs') : [], theirs = new Set(jobs.filter(j => refs.includes(j.ref)).flatMap(j => j.files || []));
+      const bases = wait.filter(p => !p.ref).map(p => p.base || (p.text ? 'Translated ebooks/' : 'Narrated ebooks/') + p.name), ordered = f => theirs.has(f) || bases.some(x => f.startsWith(x + '/') || f.startsWith(x + '.')); // its own order is collected by sync()
       const { files } = await Lap.call('api/shared'), got = new Set(load('bothGot', [])), own = new Set((await ownFiles()).map(f => f.path));
       for (const f of files) {
-        if (got.has(mark(f))) continue; const here = await Shelve.read(f.path);
+        if (got.has(mark(f)) || ordered(f.path)) continue; const here = await Shelve.read(f.path);
         if (here?.size !== f.size && !own.has(f.path)) { say('Saving a new audiobook on this device'); await grab(f.path); n++; } got.add(mark(f)); store('bothGot', [...got].slice(-5000));
       }
       if (n) { await refresh(); await Shelve.run(); } store('bothAt', Date.now());
@@ -80,7 +84,7 @@ const Both = (() => {
   async function now() {
     if (!Lap.cfg) { Linking.open(); return ''; } if (!dirs.length) return 'Choose your audiobook folder first, on the main page.';
     if (locked.includes(dirs[0])) return 'Press Open Audiobooks on the main page first.'; if (!await Shelve.can(dirs[0]) && !await Shelve.ask(dirs[0])) return 'Android has to allow saving into the folder first.';
-    if (busy) return 'Already syncing. New audiobooks appear when they have arrived.'; if (load('pending', []).length) return 'This device is still collecting a book from the laptop. After that it syncs by itself.';
+    if (busy) return 'Already syncing. New audiobooks appear when they have arrived.';
     const n = await run(); return fault || (n ? `${n} new ${n > 1 ? 'files' : 'file'} saved on this device.` : 'Everything is up to date.');
   }
   return { made, run, now };
@@ -93,7 +97,7 @@ const Linking = (() => {
     c.replaceChildren(); const b = (t, f, k) => el('button', { type: 'button', className: k ? 'pri' : '', textContent: t, onclick: f });
     if (PC) return c.append(el('h2', { textContent: 'Connect your phone or tablet' }), p('Every new audiobook is then saved on both devices, and they can use this laptop\'s voice.'), el('div', { className: 'row' }, b('Show the code', open, true)));
     if (!Lap.cfg) return c.append(el('h2', { textContent: 'Connect to your laptop' }), p('New audiobooks are then saved on your phone and your tablet, and this device can use YouTube and the laptop\'s voice.'), el('div', { className: 'row' }, b('Connect', open, true)));
-    const at = load('bothAt', 0), s = p(note || (Lap.info ? 'Linked to your laptop.' : Lap.ask === 'denied' ? 'Chrome is blocking this page from reaching your laptop. Tap the icon left of the web address, then Permissions, and allow the local network.' : Lap.ask ? 'Almost linked. Chrome still needs your Allow to reach the laptop. If it says it cannot ask, stop sharing this screen for a moment, then reload this page and tap Allow.' : 'Linked, but the laptop is not answering right now.') + (at ? ' Last synced ' + when(at) + '.' : ''));
+    const at = load('bothAt', 0), s = p(note || (Lap.info ? 'Linked to your laptop.' : Lap.ask === 'denied' ? 'Not connected: Chrome is blocking this page from reaching your laptop. Tap the small icon left of the web address, then Permissions, and turn on Local network.' : Lap.ask ? 'Almost linked. Chrome still needs your Allow to reach the laptop. If it says it cannot ask, stop sharing this screen for a moment, then reload this page and tap Allow.' : 'Linked, but the laptop is not answering right now.') + (at ? ' Last synced ' + when(at) + '.' : ''));
     c.append(el('h2', { textContent: 'Audiobooks on both devices' }), s, el('div', { className: 'row' }, b('Sync now', async e => { const t = e.target; t.disabled = true; s.textContent = 'Syncing...'; try { note = await Both.now(); } catch (x) { note = x.message; } t.disabled = false; paint(); setTimeout(() => { note = ''; }, 20000); }, true)));
   }
   function paint() { const c = $('lkCard'); if (c) fill(c); }
