@@ -140,7 +140,7 @@ const Local = (() => {
   }
   /** The words spoken just before now, understood on this device. */
   async function moment(note = say) {
-    const p = cur.b.parts[cur.i].f, at = au.currentTime, from = Math.max(0, at - 15), lang = hi(cur.b.title) || /hindi/i.test(cur.b.title) ? 'hi' : 'en'; if (cur.b.online === 'Osho World') throw Error('Osho World does not let this device read its sound. Connect the laptop for this one.');
+    const p = cur.b.parts[cur.i].f, at = au.currentTime, from = Math.max(0, at - 15), lang = Words.lang(cur.b); if (cur.b.online === 'Osho World') throw Error('Osho World does not let this device read its sound. Connect the laptop for this one.');
     if (!await Ear.ensure(lang === 'hi' ? 'hear-hi' : 'hear', note)) throw Error('Private listening is not set up.'); note('Listening to that part...');
     const f = p.get ? await p.get() : null; if (/\.(?:opus|mp3)$/i.test(p.path)) return Ear.hear((await sound(cur.b, p, from, at - from, au.duration, f)).pcm.slice(0, 16000 * 29), lang);
     if (!f || f.size > 4e7) throw Error('This kind of file needs the laptop for that.'); return Ear.hear(Ogg.mono(await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await f.arrayBuffer())).slice(from * 16000, at * 16000), lang);
@@ -153,12 +153,12 @@ const Local = (() => {
     return { pcm: Ogg.mono(await new OfflineAudioContext(1, 1, 16000).decodeAudioData(buf)), at: from };
   }
   async function subs() {
-    const b = cur.b, p = b.parts[cur.i].f; if (!/\.(?:opus|mp3)$/i.test(p.path)) return say('This kind of file needs the laptop for that.'); if (!await Ear.ensure(hi(b.title) || /hindi/i.test(b.title) ? 'hear-hi' : 'hear')) return;
-    const name = 'Words of ' + (b.parts.length > 1 ? b.parts[cur.i].name : split(b)[0]); if (!jobs.some(j => j.paths?.includes(p.path))) jobs.push({ kind: 'subs', name, paths: [p.path], lang: hi(b.title) || /hindi/i.test(b.title) ? 'hi' : 'en', on: true }); await keepJobs(); paint(); go1(); say('Started. Progress is on the main page.');
+    const b = cur.b, p = b.parts[cur.i].f; if (!/\.(?:opus|mp3)$/i.test(p.path)) return say('This kind of file needs the laptop for that.'); if (!(await Words.hand(b, [b.parts[cur.i]])).length) return say('The laptop is writing the words. They come to this device by themselves.'); if (!await Ear.ensure(Words.lang(b) === 'hi' ? 'hear-hi' : 'hear')) return;
+    const name = 'Words of ' + (b.parts.length > 1 ? b.parts[cur.i].name : split(b)[0]); if (!jobs.some(j => j.paths?.includes(p.path))) jobs.push({ kind: 'subs', name, paths: [p.path], lang: Words.lang(b), on: true }); await keepJobs(); paint(); go1(); say('Started. Progress is on the main page.');
   }
   /** Words for every part of a new recording that has none. */
   async function listenAll(b, ps) {
-    ps = ps.filter(p => !p.subs && /\.(?:opus|mp3)$/i.test(p.f.path)); if (!ps.length) return; const lang = hi(b.title) || /hindi/i.test(b.title) ? 'hi' : 'en'; if (!await Ear.ensure(lang === 'hi' ? 'hear-hi' : 'hear')) return;
+    ps = ps.filter(p => !p.subs && /\.(?:opus|mp3)$/i.test(p.f.path)); if (ps.length) ps = await Words.hand(b, ps); if (!ps.length) return; const lang = Words.lang(b); if (!await Ear.ensure(lang === 'hi' ? 'hear-hi' : 'hear')) return;
     const old = jobs.find(j => j.kind === 'subs' && j.book === b.key && j !== active); if (old) old.paths = [...new Set([...old.paths, ...ps.map(p => p.f.path)])]; else jobs.push({ kind: 'subs', name: 'Words of ' + split(b)[0], book: b.key, paths: ps.map(p => p.f.path), lang, on: true }); await keepJobs(); paint(); go1();
   }
   setTimeout(async () => { if (!here()) return; $('making').after(el('div', { id: 'making2' })); try { jobs = await idb('kv', 'readonly', s => s.get('local-jobs')) || []; } catch { } const was = jobs.filter(j => j.on); for (const j of jobs) { j.on = false; j.state = 'paused'; } paint();
@@ -228,7 +228,11 @@ const Shrink = (() => {
 /* ---------- words made by the laptop: heard by a strong model, corrected, and kept on this device for later ---------- */
 const Words = (() => {
   const key = p => 'words2/' + p, get = p => idb('kv', 'readonly', s => s.get(key(p))).catch(() => null), put = async (p, v) => { await idb('kv', 'readwrite', s => s.put(v, key(p))); if (v.done) await learn(v.p); };
-  const lang = b => b.lang || (/[\u0900-\u097F]/.test(b.title) || /hindi/i.test(b.title) ? 'hi' : 'en'), can = (b, f) => !!(Lap.info?.words || PC?.words) && (!b.online || b.online === 'Osho World');
+  /** Saved Osho series have English names; the catalogue knows which language is spoken. */
+  function lang(b) { if (b.lang) return b.lang; if (/[\u0900-\u097F]/.test(b.title) || /hindi|osho\w*(?:geeta|gita)/i.test((b.key + ' ' + b.title).replace(/[\s_-]/g, ''))) return 'hi'; const t = clean(b.title).toLowerCase(), o = (typeof OSHO === 'undefined' ? [] : OSHO).find(x => clean(x.title.replace(/\s*\([^)]*[^\x00-\x7F][^)]*\)/, '')).toLowerCase() === t); return o ? o.lang : 'en'; }
+  /** Gives new recordings to the laptop, which hears far better. Returns the ones it does not have. */
+  async function hand(b, ps) { if (!Lap.info?.words) return ps; try { const { list } = await Lap.call('api/ahead', { body: { later: true, list: ps.slice(0, 200).map(p => what(b, p)) } }); return ps.filter((p, i) => !list[i]); } catch { return ps; } }
+  const can = (b, f) => !!(Lap.info?.words || PC?.words) && (!b.online || b.online === 'Osho World');
   const what = (b, p) => ({ ...(b.online ? { osho: p.f.path } : { path: p.f.path }), lang: lang(b), dur: 0 });
   /* The small listener on this device writes many Hindi words the way they sound. Every talk the laptop corrected teaches the right spelling. */
   const SND = {}; for (const [k, v] of Object.entries({ k: 'कख', g: 'गघ', c: 'चछ', j: 'जझ', t: 'टठतथ', d: 'डढदध', p: 'पफ', b: 'वबभ', m: 'म', n: 'नणञङंँ', y: 'य', r: 'रऋृ', l: 'लळ', s: 'शषस', h: 'ह', a: 'ाआ', i: 'िीइई', u: 'ुूउऊ', e: 'ेैएऐ', o: 'ोौओऔॉ' })) for (const c of v) SND[c] = k;
@@ -261,7 +265,7 @@ const Words = (() => {
     } catch { } finally { busy = false; }
   }
   setInterval(round, 45000); setTimeout(round, 15000);
-  return { get, put, tidy, cues, can, what, lang, near, round, opened(b, i) { store('wordsNear', { key: b.key, i }); setTimeout(round, 4000); }, get line() { return line; } };
+  return { get, put, tidy, hand, cues, can, what, lang, near, round, opened(b, i) { store('wordsNear', { key: b.key, i }); setTimeout(round, 4000); }, get line() { return line; } };
 })();
 
 /* ---------- words that appear while a recording plays ---------- */
