@@ -214,7 +214,7 @@ function pickBook(q, list) {
     const t = norm(b.title), h = norm(b.shelf), names = b.parts.length > 1 ? [] : t; let s = use.reduce((a, x) => a + Math.max(0, ...t.map(y => fits(x, y)), ...h.map(y => fits(x, y) * .9)), 0) / use.length;
     if (use.length > 1 && Math.max(...use.map(x => Math.max(0, ...t.map(y => fits(x, y)), ...h.map(y => fits(x, y))))) < .9) s -= .2; // two near-sounds and no real word is only a coincidence
     if (use.length > 1 && s < .9) { const one = alike(fold(use.join('')), fold(t.slice(0, use.length).join(''))); if (one > .8) s = Math.max(s, one); }
-    if (part && b.parts.length < 2) { const n = names.filter(x => /^\d+$/.test(x)).map(Number); s += n.includes(part) ? .04 : n.length ? -.12 : 0; } s -= b.title.length / 5000; if (!top || s > top.s) top = { b, s };
+    if (part && b.parts.length < 2) { const n = names.filter(x => /^\d+$/.test(x)).map(Number); s += n.includes(part) ? .04 : n.length ? -.12 : 0; } s -= b.title.length / 5000; if (b.kind === 'audio') s += .01; if (!top || s > top.s) top = { b, s };
   }
   if (!top || top.s < .97) for (const b of list) if (b.parts.length > 1) b.parts.forEach((p, i) => {
     const t = norm(p.name || p), s = use.reduce((a, x) => a + Math.max(0, ...t.map(y => fits(x, y))), 0) / use.length - t.length / 500; if (s >= .75 && s > (top?.s || 0) + .03) top = { b, s, i, own: true };

@@ -83,7 +83,7 @@ function verseCard(v, why) {
 let allMake = false;
 function paintMake() {
   const box = $('mkBooks'), tx = books.filter(b => b.kind === 'text'); box.textContent = '';
-  for (const b of tx.slice(0, allMake ? 300 : 4)) { const done = narrated(b.title); box.append(el('div', { className: 'row sp hit' }, el('span', {}, el('b', { textContent: split(b)[0] }), el('br'), el('small', { className: 'dim', textContent: done ? 'Audiobook made' : b.shelf })), row(btn('Play now', () => openBook(b, undefined, undefined, true)), btn(done ? 'Make again' : 'Make audiobook', e => { const t = e.target; t.disabled = true; narrateBook(b).finally(() => t.disabled = false); }, !done)))); }
+  for (const b of tx.slice(0, allMake ? 300 : 4)) { const done = narrated(b.title); box.append(el('div', { className: 'row sp hit' }, el('span', {}, el('b', { textContent: split(b)[0] }), el('br'), el('small', { className: 'dim', textContent: done ? 'Audiobook made' : b.shelf })), row(btn('Play now', () => openBook(recordingOf(b.title) || b, undefined, undefined, true)), btn(done ? 'Make again' : 'Make audiobook', e => { const t = e.target; t.disabled = true; narrateBook(b).finally(() => t.disabled = false); }, !done)))); }
   if (tx.length > 4 && !allMake) box.append(btn(`Show all ${tx.length} ebooks`, () => { allMake = true; paintMake(); }));
   if (!tx.length) box.append(el('p', { textContent: 'You have no ebooks yet. Get a free one, open a file, or paste a link above.' }));
 }

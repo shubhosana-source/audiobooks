@@ -7,7 +7,8 @@ function sectionOf(title) {
   let best = '', top = 0; for (const [n, re] of SECTIONS) { const s = new Set((t.match(re) || []).map(x => x.toLowerCase())).size; if (s > top) { top = s; best = n; } } return best || 'Other books';
 }
 /** True when an audiobook of this ebook exists already. */
-const narrated = title => { const n = clean(clean(title).slice(0, 80)); return books.some(x => x.kind === 'audio' && (x.key.startsWith('Narrated ebooks/' + n) || x.key.includes('/' + n) && / - read aloud$/.test(x.key))); };
+const recordingOf = title => { const n = clean(clean(title).slice(0, 80)); return books.find(x => x.kind === 'audio' && (x.key.startsWith('Narrated ebooks/' + n) || x.key.includes('/' + n) && / - read aloud$/.test(x.key))); };
+const narrated = title => !!recordingOf(title);
 const Shelve = (() => {
   const TEMP = /^(?:Narrated ebooks|My reading|Free ebooks|LibriVox|From YouTube|From links|Translated ebooks|Words of recordings|Picked files)\//; let busy = false, told = false;
   const can = async h => await h.queryPermission({ mode: 'readwrite' }).catch(() => '') === 'granted';
