@@ -58,8 +58,8 @@ async function filing(x) {
   return base;
 }
 async function accept(x, o) {
-  asking = null; let copied = false; try { await navigator.clipboard.writeText(x.link); copied = true; } catch { } const c = copied ? ' The link is copied.' : '', here = PC ? 'your library' : 'this device';
-  const done = (ref, voice) => { after[ref] = async j => { await refresh(); if (voice) { const b = books.find(b => b.kind === 'text' && j.files.includes(b.parts[0].f.path)); if (b) { try { await voiceBook(b); Talk.tell(`${split(b)[0]} is downloaded. The laptop will now read it into an audiobook.`); } catch (e) { Talk.tell(`${split(b)[0]} is downloaded as an ebook. ${e.message}`); } return; } } Talk.tell(`${j.name} is ready in ${here}.`); }; PC ? watch() : sync(); };
+  asking = null; let copied = false; try { await navigator.clipboard.writeText(x.link); copied = true; } catch { } const c = copied ? ' The link is copied.' : '', here = PC ? 'in your library' : 'on this device';
+  const done = (ref, voice) => { after[ref] = async j => { await refresh(); if (voice) { const b = books.find(b => b.kind === 'text' && j.files.includes(b.parts[0].f.path)); if (b) { try { await voiceBook(b); Talk.tell(`${split(b)[0]} is downloaded. The laptop will now read it into an audiobook.`); } catch (e) { Talk.tell(`${split(b)[0]} is downloaded as an ebook. ${e.message}`); } return; } } Talk.tell(`${j.name} is ready ${here}.`); }; PC ? watch() : sync(); };
   if (x.osho) { await keep(x.osho); return { text: `Saving all ${x.osho.parts.length} talks for offline.${c} You can also play it right now.` }; }
   const lap = await Lap.connect();
   if (x.from === 'YouTube' || x.txt) { if (!lap) return { text: 'That needs the laptop. Connect it and ask me again.' + c }; o.note('Filing it...'); const f = await filing(x), r = await Lap.call('api/youtube', { body: { links: [x.txt || x.link], title: f.title, folder: x.kind === 'text' ? 'Free ebooks' : f.folder } }); follow1(r, f.title); done(r.refs[0], x.kind === 'text'); return { text: `On it. ${f.title} will appear in ${f.folder || (x.kind === 'text' ? 'your ebooks' : 'From YouTube')} when it is ready.${c}` }; }

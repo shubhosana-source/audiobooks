@@ -24,6 +24,8 @@ const AI = (() => {
   }
   return {
     saved,
+    /** Starts the saved AI in the background, so the first question does not wait for it. */
+    warm() { if (!engine && !loading && saved()) load().catch(() => {}); },
     /** True when a question can be answered without asking the user to download anything. */
     async ready() { const pc = await PCINFO; return pc ? !!pc.ai : !!engine || saved(); },
     /** Makes the AI usable; asks before the one-time download. */

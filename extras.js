@@ -218,7 +218,7 @@ const byOsho = q => { const l = oshoFind(q); if (!l.length) return null; const h
 /** Runs a command. Answers {text, go: play afterwards, keep: false when the book should stay paused, more: listen again}. */
 async function act(c, o) {
   const note = o.note, hits = o.hits; hits.textContent = '';
-  const play = async (b, i, extra = '') => { await openBook(b, i, undefined, !o.talk); if (!cur?.ready) return { text: $('tx').textContent || 'That could not be opened.' }; return { text: `${extra}Playing ${split(b)[0]}${b.online ? ', from ' + b.online : ''}.`, go: o.talk }; };
+  const play = async (b, i, extra = '') => { if (b.online) note(`Connecting to ${b.online}. This can take a moment on slow internet...`); await openBook(b, i, undefined, !o.talk); if (!cur?.ready) return { text: $('tx').textContent || 'That could not be opened.' }; return { text: `${extra}Playing ${split(b)[0]}${b.online ? ', from ' + b.online : ''}.`, go: o.talk }; };
   const open1 = () => { if (!cur?.ready) throw Error('Nothing is open. Tell me what to play.'); };
   switch (c.do) {
     case 'pause': stop(); tick(); return { text: 'Paused.', keep: false };
@@ -238,7 +238,7 @@ async function act(c, o) {
       hits.append(el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', className: 'glink', textContent: 'Open the Google results' })), k ? el('p', { className: 'dim', textContent: 'Summary from Wikipedia: ' + k.title }) : ''); return { text: k && c.q ? k.text : `The Google results for ${c.q ? c.q : 'that phrase'} are ready. Tap the link if they did not open.` };
     }
     case 'related': {
-      const q = c.q || await justSaid(), l = await related(q, note); if (!l.length) return { text: 'I found no verse that truly matches that.' };
+      const q = c.q || await justSaid(), l = await related(q, note, c.q ? o.said : ''); if (!l.length) return { text: 'I found no verse that truly matches that.' };
       hits.append(...l.map(x => verseCard(x.v, x.why))); if (!c.q) hits.prepend(el('q', { textContent: q.slice(0, 260) }));
       return { text: `The closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${l[0].v.translation.slice(0, 260)}${l.length > 1 ? ` I also found ${l.slice(1).map(x => x.v.scripture + ' ' + x.v.ref.replace('.', ', verse ')).join(' and ')}.` : ''}` };
     }
@@ -310,7 +310,7 @@ function choose(text, yes, no, o) {
 async function command(t, o) {
   if (o.talk) t = mend(t);
   if (asking && o.talk) { const a = asking; if (QUIT.test(t.trim())) { asking = null; o.hits.textContent = ''; return { text: 'Okay.' }; } if (YES.test(t.trim())) return a.yes(); if (NO.test(t.trim())) return a.no(); asking = null; }
-  const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs;
+  o.said = t; const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs;
   const x = (!r || ['play', 'goto', 'verse'].includes(r.do)) && !(r?.do === 'play' && /^(?:play|listen|start)/i.test(t) && best(r.q, .75)) && !(r?.do === 'goto' && r.v !== 'shlok') && named(t);
   if (x && x.how >= .75) return openScripture(x, o);
   if (x && o.talk && r?.do !== 'goto' && !(r?.do === 'play' && best(r.q, .75)) && (x.how >= .65 || /^(?:open|show|go|take)/.test(x.verb))) return choose(`Did you mean ${x.s[1]}?`, () => { store('heardAs', { ...load('heardAs', {}), [x.key]: x.s[1] }); return openScripture(x, o); }, () => r ? act(r, o) : { text: 'Okay. Please say it again.', more: true }, o); if (r && !(r.do === 'play' && !best(r.q) && !byOsho(r.q) && !r.online && await AI.ready() && r.q.split(' ').length > 6)) return act(r, o);
