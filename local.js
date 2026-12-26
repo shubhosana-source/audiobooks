@@ -103,6 +103,7 @@ const Local = (() => {
       for (const [i, x] of l.entries()) { const [a, z] = x.timestamp, s = c.at + a, e = z == null ? null : c.at + z; if (i === l.length - 1 && l.length > 1 && s - at > 12 && at + 28 < j.dur) { next = s; break; } if (s < at - .4 || !x.text.trim()) continue; cues.push([s, Math.min(e ?? s + 5, j.dur), x.text.trim()]); if (i === l.length - 1 && e) next = Math.max(at + 10, Math.min(e, at + 28)); }
       at = next; j.at = at; j.cues = cues; const left = (Date.now() - t0) / (at - from) * (j.dur - at) / 60000; j.state = `writing the words${which}, ${Math.min(99, Math.floor(at / j.dur * 100))}%, about ${left < 90 ? Math.max(1, Math.round(left)) + ' min' : (left / 60).toFixed(1) + ' hours'} left. Keep this page open`; paint(); if (cues.length % 20 === 0) keepJobs();
     }
+    path = j.paths[j.idx]; // it may have moved into the audiobook folder meanwhile
     if (!cues.length) throw Error('no words were heard'); await put(path.replace(/\.[^.]+$/, '.vtt'), new Blob(['WEBVTT\n\n' + cues.map(([a, z, t]) => `${vt(a)} --> ${vt(z)}\n${t}\n`).join('\n')], { type: 'text/vtt' }));
   }
   async function talks(j) {
@@ -152,8 +153,12 @@ const Local = (() => {
     ps = ps.filter(p => !p.subs && /\.(?:opus|mp3)$/i.test(p.f.path)); if (!ps.length) return; const lang = hi(b.title) || /hindi/i.test(b.title) ? 'hi' : 'en'; if (!await Ear.ensure(lang === 'hi' ? 'hear-hi' : 'hear')) return;
     const old = jobs.find(j => j.kind === 'subs' && j.book === b.key && j !== active); if (old) old.paths = [...new Set([...old.paths, ...ps.map(p => p.f.path)])]; else jobs.push({ kind: 'subs', name: 'Words of ' + split(b)[0], book: b.key, paths: ps.map(p => p.f.path), lang, on: true }); await keepJobs(); paint(); go1();
   }
-  setTimeout(async () => { if (!here()) return; $('making').after(el('div', { id: 'making2' })); try { jobs = await idb('kv', 'readonly', s => s.get('local-jobs')) || []; } catch { } for (const j of jobs) { j.on = false; j.state = 'paused'; } paint(); }, 0);
-  return { start, ask, moment, subs, listenAll, sound, saveTalks, get jobs() { return jobs; } };
+  setTimeout(async () => { if (!here()) return; $('making').after(el('div', { id: 'making2' })); try { jobs = await idb('kv', 'readonly', s => s.get('local-jobs')) || []; } catch { } const was = jobs.filter(j => j.on); for (const j of jobs) { j.on = false; j.state = 'paused'; } paint();
+    // what was running when the page closed carries on by itself; what you paused stays paused
+    if (was.length) setTimeout(async () => { const b = await navigator.getBattery?.().catch(() => null); if (b && !b.charging && b.level < .3) return; let n = 0; for (const j of was) if (jobs.includes(j) && !j.on) { j.on = true; j.state = 'waiting'; n++; } if (n) { paint(); go1(); } }, 15000); }, 0);
+  /** Recordings that moved into the folder: unfinished word jobs follow them. */
+  async function moved(m) { let n = 0; for (const j of jobs) if (j.kind === 'subs') { j.paths ??= [j.path]; j.paths = j.paths.map(p => m.has(p) ? (n++, m.get(p)) : p); } if (n) await keepJobs(); }
+  return { moved, start, ask, moment, subs, listenAll, sound, saveTalks, get jobs() { return jobs; } };
 })();
 
 /* ---------- Osho talks saved inside the player, without the laptop ----------

@@ -29,16 +29,17 @@ const Shelve = (() => {
   async function run(tell) {
     if (PC || busy || !dirs.length || locked.includes(dirs[0]) || !await can(dirs[0])) return 0; busy = true; let n = 0;
     try {
-      await sectionsReady; const own = await ownFiles(), wait = [...load('pending', []).map(p => p.name), ...Local.jobs.map(j => j.name)].filter(Boolean), live = cur?.b?.key, sets = new Map();
+      await sectionsReady; const own = await ownFiles(), wait = [...load('pending', []).map(p => p.name), ...Local.jobs.filter(j => j.kind !== 'subs').map(j => j.name)].filter(Boolean), live = cur?.b?.key, sets = new Map();
       for (const f of own) { const p = f.path.split('/'), base = f.path.replace(/\.[^.\/]+$/, ''), key = p.length > 2 ? p.slice(0, -1).join('/') : base; (sets.get(key) || sets.set(key, []).get(key)).push(f.path); }
       for (const [key, paths] of sets) {
-        const name = key.split('/').at(-1); if (Auto.waiting(paths)) continue; if (wait.some(w => key.includes(w) || w.includes(name)) || Local.jobs.some(j => (j.paths || [j.path]).some(x => x && paths.includes(x))) || live && (live === key || paths.includes(live))) continue;
+        const name = key.split('/').at(-1); if (Auto.waiting(paths)) continue; if (wait.some(w => key.includes(w) || w.includes(name)) || Local.jobs.some(j => j.kind !== 'subs' && (j.paths || [j.path]).some(x => x && paths.includes(x))) || live && (live === key || paths.includes(live))) continue;
         const words = paths.every(p => SUB.includes(p.split('.').pop().toLowerCase())); if (words && !books.some(b => !b.own && b.parts.some(p => paths.some(x => x.replace(/\.[^.\/]+$/, '') === p.f.base)))) continue;
         const to = paths.map(p => dest(p, key.split('/')[1])), done = [], blobs = await Promise.all(paths.map(p => idb('files', 'readonly', s => s.get(p)))); let ok = blobs.every(Boolean);
         // a different book with this name is there already: the whole new book, sound and words together, gets a number
         const named = (t, k) => k < 2 ? t : t.split('/').length > 2 && t.startsWith(sectionless(to)) ? t.replace(/\/([^\/]+)$/, ` (${k})/$1`) : t.replace(/(\.[^.\/]+)$/, ` (${k})$1`); let k = 1; for (; ok && k < 10; k++) { let clash = false; for (let i = 0; i < to.length; i++) if (await taken(named(to[i], k), blobs[i])) { clash = true; break; } if (!clash) break; }
         for (let i = 0; i < paths.length && ok; i++) { const t = named(to[i], k); if (k > 9 || !await write(t, blobs[i])) { ok = false; break; } done.push([paths[i], t]); }
-        if (!ok) continue; if (!words && TEMP.test(done[0][0]) && !/^Picked files\//.test(done[0][0]) && done.some(([, t]) => /\.(?:opus|ogg|mp3|m4a|aac|wav|flac)$/i.test(t))) Both.made(done.map(d => d[1])); await idb('files', 'readwrite', s => { for (const p of paths) s.delete(p); }); const was = load('movedTo', {}); for (const [a, b] of done) was[a] = b; store('movedTo', was);
+        if (!ok) continue; if (!words && TEMP.test(done[0][0]) && !/^Picked files\//.test(done[0][0]) && done.some(([, t]) => /\.(?:opus|ogg|mp3|m4a|aac|wav|flac)$/i.test(t))) Both.made(done.map(d => d[1])); else if (words) { const mine = load('madeHere', []); if (done.some(([, t]) => mine.includes(t.replace(/\.[^.\/]+$/, '')))) Both.made(done.map(d => d[1])); }
+        if (!words && TEMP.test(done[0][0])) store('madeHere', [...load('madeHere', []), ...done.map(([, t]) => t.replace(/\.[^.\/]+$/, ''))].slice(-400)); await Local.moved(new Map(done)); await idb('files', 'readwrite', s => { for (const p of paths) s.delete(p); }); const was = load('movedTo', {}); for (const [a, b] of done) was[a] = b; store('movedTo', was);
         const a = paths[0], b = done[0][1], ka = a.split('/').length > 2 ? a.split('/').slice(0, -1).join('/') : a, kb = b.split('/').length > 2 && !TXT.includes(b.split('.').pop()) ? b.split('/').slice(0, -1).join('/') : b; if (prog[ka]) { prog[kb] = prog[ka]; delete prog[ka]; store('prog', prog); } n++; tell?.(`${n} saved`);
       }
       if (n) { await refresh(); say(n === 1 ? 'Saved in your audiobook folder' : `${n} books saved in your audiobook folder`); }
