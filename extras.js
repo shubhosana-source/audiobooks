@@ -468,3 +468,7 @@ if (!PC) { const find = async () => { if (document.hidden || !Lap.cfg || Lap.inf
 if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
 
 if (location.protocol === 'file:') { const s = $('start'); setTimeout(() => { s.hidden = false; s.prepend(el('div', {}, el('h2', { textContent: 'Open this with "Open Player (PC)"' }), el('p', { textContent: 'You opened the page as a plain file. Natural voices, downloads and your laptop library only work when you double-click "Open Player (PC)" in the Audiobooks (small) folder.' }))); }, 800); }
+/** Pressing a button while the keyboard is open: the keyboard may only close after the press, or the button moves away from under the finger. */
+const typing = () => document.activeElement?.matches?.('input, textarea');
+document.addEventListener('mousedown', e => { if (typing() && e.target.closest?.('button')) e.preventDefault(); }, true);
+document.addEventListener('click', e => { const b = e.target.closest?.('button'), a = document.activeElement; if (b && typing() && matchMedia('(pointer: coarse)').matches) setTimeout(() => { if (document.activeElement === a) a.blur(); }); }, true);
