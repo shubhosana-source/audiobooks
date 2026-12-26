@@ -244,7 +244,7 @@ const Auto = (() => {
 /** Saves the words of a recording as an ebook. */
 async function wordsToBook(b) {
   const out = []; for (const p of b.parts) { const k = p.subs && SUB.find(x => p.subs[x]), l = whole(k ? parseSubs(await (await p.subs[k].get()).text(), k) : cur?.b === b && b.parts[cur.i] === p ? segs : []).map(s => s.t); if (!l.length) throw Error(b.parts.length > 1 ? `"${p.name}" has no words yet. Make its read-along first.` : 'This recording has no words yet. Make its read-along first.'); const ps = []; l.forEach((t, i) => { if (i % 6 === 0) ps.push([]); ps.at(-1).push(t); }); out.push((b.parts.length > 1 ? p.name + '\n\n' : '') + ps.map(x => x.join(' ')).join('\n\n')); }
-  const t = clean(b.title) + ' (words)', body = out.join('\n\n'); if (PC) await addText(t, body); else { await idb('files', 'readwrite', s => s.put(new Blob([body], { type: 'text/plain' }), `Words of recordings/${t}.txt`)); await refresh(); } say('Saved as an ebook');
+  const t = clean(b.title.replace(/\s+-\s+read aloud$/i, '')) + ' (words)', body = out.join('\n\n'); if (PC) await addText(t, body); else { await idb('files', 'readwrite', s => s.put(new Blob([body], { type: 'text/plain' }), `Words of recordings/${t}.txt`)); await refresh(); } say('Saved as an ebook');
 }
 /** Links to plain files can come straight to this device when the site allows it. */
 async function directLink(u) {
