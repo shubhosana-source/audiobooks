@@ -28,12 +28,12 @@ const Talk = (() => {
 
   /* ---- microphone: cuts speech into utterances ---- */
   const WORK = `registerProcessor('cut', class extends AudioWorkletProcessor {
-    constructor() { super(); this.pre = []; this.buf = null; this.hot = 0; this.still = 0; this.floor = .004; this.off = false; this.port.onmessage = e => { this.off = e.data; if (this.off) { this.buf = null; this.pre = []; this.hot = 0; } }; }
-    process([i]) { const c = i[0]; if (!c || this.off) return true; for (let k = 0; k < c.length; k += 4) { const a = Math.abs(c[k]); if (a > (this.top || 0)) this.top = a; } if ((this.tick = (this.tick || 0) + 1) % 60 === 0) { this.port.postMessage({ lv: this.top || 0 }); this.top = 0; } let s = 0; for (const x of c) s += x * x; const v = Math.sqrt(s / c.length), loud = v > Math.max(.0035, this.floor * 2.3);
-      if (!loud) this.floor += (v - this.floor) * .02; else this.floor += (v - this.floor) * .0004;
+    constructor() { super(); this.pre = []; this.buf = null; this.hot = 0; this.still = 0; this.floor = .0015; this.n = 0; this.lx = 0; this.ly = 0; this.off = false; this.port.onmessage = e => { this.off = e.data; if (this.off) { this.buf = null; this.pre = []; this.hot = 0; } }; }
+    process([i]) { const raw = i[0]; if (!raw || this.off) return true; const c = new Float32Array(raw.length); for (let k = 0; k < c.length; k++) { this.ly = .96 * (this.ly + raw[k] - this.lx); this.lx = raw[k]; c[k] = this.ly; } this.n++; for (let k = 0; k < c.length; k += 4) { const a = Math.abs(c[k]); if (a > (this.top || 0)) this.top = a; } if ((this.tick = (this.tick || 0) + 1) % 60 === 0) { this.port.postMessage({ lv: this.top || 0 }); this.top = 0; } let s = 0; for (const x of c) s += x * x; const v = Math.sqrt(s / c.length), loud = v > Math.max(.0006, this.floor * 2.3);
+      if (!loud || this.n < 60) this.floor += (v - this.floor) * (this.n < 60 ? .1 : .02); else this.floor += (v - this.floor) * .0004;
       const k = c.slice();
       if (!this.buf) { this.pre.push(k); if (this.pre.length > 50) this.pre.shift(); this.hot = loud ? this.hot + 1 : Math.max(0, this.hot - 1); if (this.hot > 10) { this.buf = this.pre; this.pre = []; this.still = 0; this.hot = 0; this.port.postMessage('start'); } }
-      else { this.buf.push(k); this.still = loud ? 0 : this.still + 1; if (this.still > 90 || this.buf.length > 1500) { const n = this.buf.reduce((a, x) => a + x.length, 0), o = new Int16Array(n); let p = 0; for (const x of this.buf) for (const y of x) o[p++] = Math.max(-1, Math.min(1, y)) * 32767; this.buf = null; this.port.postMessage(o.buffer, [o.buffer]); } }
+      else { this.buf.push(k); this.still = loud ? 0 : this.still + 1; if (this.still > 90 || this.buf.length > 1500) { const n = this.buf.reduce((a, x) => a + x.length, 0), o = new Int16Array(n); let p = 0, m = 0; for (const x of this.buf) for (const y of x) m = Math.max(m, Math.abs(y)); const g = Math.max(1, Math.min(80, .6 / (m || 1))); for (const x of this.buf) for (const y of x) o[p++] = Math.max(-1, Math.min(1, y * g)) * 32767; this.buf = null; this.port.postMessage(o.buffer, [o.buffer]); } }
       return true; } });`;
   /** Why the microphone was refused. Android will not ask at all while another app floats over the page. */
   async function micNote() {
@@ -63,7 +63,7 @@ const Talk = (() => {
   setInterval(() => { if (document.hidden || mode !== 'idle' || busy) return; if (mic && !mic.test && !may()) { closeMic(); state('Listening again when you pause'); lit(); } else if (set.wake && !mic && !rec && may() && navigator.userActivation?.hasBeenActive && $('tkState').textContent === 'Listening again when you pause') { state('Assistant'); ears().then(rest, () => { }); } }, 700);
   function again1() { closeMic(); setTimeout(() => { if (set.wake && !mic && !rec && mode === 'idle' && !busy && !document.hidden && may()) ears().then(rest, () => { }); }, 1200); }
   function level(x) {
-    $('bTalk')?.style.setProperty('--ear', Math.min(1, x * 6).toFixed(2)); const m = $('tkLv'); if (m) m.style.width = Math.min(100, x * 500) + '%'; if (x > .00002) { silent = 0; tries = 0; return; }
+    $('bTalk')?.style.setProperty('--ear', Math.min(1, x * 6).toFixed(2)); const m = $('tkLv'); if (m) m.style.width = Math.min(100, Math.sqrt(x) * 200) + '%'; if (x > .00002) { silent = 0; tries = 0; return; }
     if (++silent < 10 || mic?.test || mode !== 'idle') return; silent = 0; if (tries++ < 2) return again1(); if (tries === 3) { log({ heard: '', note: 'the microphone gives only silence' }); show(); reply('This device gives me only silence. Another app is holding the microphone. Close Smart Connect, screen sharing, calls or recorders, then tap the microphone here.'); }
   }
   const deaf = on => mic?.n.port.postMessage(on);
@@ -108,7 +108,7 @@ const Talk = (() => {
     // A phone needs a moment to hand the microphone over when the wake phrase was using it.
     const go = () => { if (rec === r) { began = Date.now(); try { r.start(); } catch { } } }; open ? setTimeout(go, 300) : go();
   }
-  async function ears(stream) { if (PC || stream || Ear.offline(set.lang)) { if (!PC) { const k = set.lang === 'hi' ? 'hear-hi' : Ear.saved('cmd') || !Ear.offline(set.lang) ? 'cmd' : 'hear'; if (k === 'hear' && navigator.onLine && !load('cmdAsked', 0)) { store('cmdAsked', 1); if (await Ear.ensure('cmd').catch(() => false)) say('Quick offline listening is ready'); } else Ear.ensure(k).catch(() => { }); } await openMic(stream); } else browserEars(); }
+  async function ears(stream) { if (PC || stream || Ear.offline(set.lang)) { if (!PC) { const k = set.lang === 'hi' ? 'hear-hi' : Ear.saved('cmd') || !Ear.offline(set.lang) ? 'cmd' : 'hear'; if (k === 'hear' && navigator.onLine && Date.now() - load('cmdAsked', 0) > 7e7) { store('cmdAsked', Date.now()); if (await Ear.ensure('cmd').catch(() => false)) say('Quick offline listening is ready'); } else Ear.ensure(k).catch(() => { }); } await openMic(stream); } else browserEars(); }
 
   /* ---- conversation ---- */
   async function heard(text) {
