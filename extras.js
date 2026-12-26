@@ -243,6 +243,8 @@ function rule(t) {
   const secs = (n, u) => +n * (/^h/i.test(u) ? 3600 : /^m/i.test(u) ? 60 : 1);
   if (/^(pause|stop|shut up|quiet|wait|be quiet)(?: (?:it|the )?(?:book|audiobook|playing|reading|audio))?$/i.test(t) || /^(रुको|रोको|बंद करो|रुक जाओ|पॉज)/.test(t)) return { do: 'pause' };
   if (/^(resume|continue|play|go on|keep going|carry on|unpause)(?: (?:it|the )?(?:book|audiobook|playing|reading))?$/i.test(t) || /^(चलाओ|चालू करो|जारी रखो|आगे पढ़ो)$/.test(t)) return { do: 'resume' };
+  if (/^(?:restart|start over|start again|begin again|from the (?:start|beginning|top)|शुरू से.*)(?: (?:it|this|the|this) ?(?:book|audiobook|recording|talk|chapter|part)?)?$/i.test(t) || /^(?:(?:start|play|begin|read|go|take me|go back|jump|skip|rewind)\b ?(?:back )?(?:it |this |that |me )?(?:(?:the |this )?(?:book|audiobook|recording|talk|chapter|part) )?(?:over |again )?)(?:from|to|at) the (?:very )?(?:start|beginning|top)(?: again)?(?: of (?:it|(?:the|this) (?:book|audiobook|recording|talk|chapter|part)))?$/i.test(t)) return { do: 'top', part: /\b(?:chapter|part|talk)\b/i.test(t) };
+  if (m = t.match(/^(?:play|start|read|begin|open) (.+?) (?:again )?from the (?:very )?(?:start|beginning|top)(?: again)?$/i)) return { do: 'play', q: m[1], top: true };
   if (/^(?:cancel|stop|turn off|switch off|remove|clear|end|no)\b.*\b(?:sleep|timer)\b|\b(?:sleep|timer)\b.*\b(?:off|cancel)$/i.test(t) && !/\d/.test(t)) return { do: 'sleep', off: true };
   if (/^(?:(?:set|start|turn on|put on)\b.*)?\b(?:sleep|sleep timer)$/i.test(t)) return { do: 'sleep', n: 30 };
   if (/\bsleep\b|turn off|stop (?:in|after)/i.test(t) && (m = t.match(/(\d+)\s*(min|hour|hr)?/i))) return { do: 'sleep', n: +m[1] * (/^h/i.test(m[2]) ? 60 : 1) };
@@ -285,6 +287,7 @@ async function act(c, o) {
     case 'speed': { const now = +$('rate').value, all = RATES().sort((a, b) => a - b), v = c.n ? all.reduce((a, x) => Math.abs(x - c.n) < Math.abs(a - c.n) ? x : a) : c.by === 0 ? 1 : all[Math.max(0, Math.min(all.length - 1, all.indexOf(now) + (c.by || 1)))]; $('rate').value = v; $('rate').onchange(); return { text: `Speed ${v}.` }; }
     case 'volume': { const v = Math.max(.05, Math.min(1, c.n ?? au.volume + c.by)); for (const a of [...AUS, Natural.out]) a.volume = v; return { text: `Volume ${Math.round(v * 100)} percent.` }; }
     case 'skip': { open1(); if (cur.b.kind === 'text') { jump(si + (c.n > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(c.n) / 5))); return { text: '' }; } au.currentTime = Math.max(0, Math.min((au.duration || 1e9) - 1, au.currentTime + c.n)); const n = Math.abs(c.n), t = n % 60 ? `${n} seconds` : n >= 3600 ? `${n / 3600} hour` : `${n / 60} minute${n > 60 ? 's' : ''}`; return { text: `${c.n < 0 ? 'Back' : 'Forward'} ${t}.` }; }
+    case 'top': { open1(); const b = cur.b, i = c.part ? cur.i : 0; await openBook(b, i, 0, !o.talk); return { text: `From the beginning${c.part && b.parts.length > 1 ? ' of ' + b.parts[i].name.split(',')[0] : ''}.`, go: o.talk }; }
     case 'part': { open1(); const b = cur.b, i = c.n ? c.n - 1 : cur.i + c.by; if (i < 0 || i >= b.parts.length) return { text: b.parts.length < 2 ? 'This one has only one part.' : `There are ${b.parts.length} parts, and that is not one of them.` }; await openBook(b, i, 0, !o.talk); return { text: b.parts[i].name.split(',')[0] + '.', go: o.talk }; }
     case 'look': { if ((document.documentElement.dataset.look === 'dark') !== c.dark) $('bLook').click(); return { text: c.dark ? 'The light is out.' : 'There is your daylight.', dio: 1 }; }
     case 'translate': {
@@ -308,6 +311,7 @@ async function act(c, o) {
       return { text: `The closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${wholeBit(l[0].v.translation, 260)}${l.length > 1 ? ` I also found ${l.slice(1).map(x => x.v.scripture + ' ' + x.v.ref.replace('.', ', verse ')).join(' and ')}.` : ''}` };
     }
     case 'play': {
+      if (c.top) { const r = await act({ ...c, top: false }, o); if (r.go && cur?.ready) await openBook(cur.b, 0, 0, !o.talk); return r; }
       if (!c.b) { // a language was asked for: that version, or an offer to make it
         const w = inLang(c.q || ''); if (w.lang && w.q) { const mine = books.filter(b => b.kind === 'audio'), a = pickBook(w.q, mine.filter(b => isIn(b, w.lang))); if (a && a.s >= .8) return play(a.b, a.i);
           const x = pickBook(w.q, mine); if (x && x.s >= .8) { if (o.talk) return { ...choose(`You have ${split(x.b)[0]}, but not in ${w.lang[0].toUpperCase() + w.lang.slice(1)}. Shall I translate it?`, () => act({ do: 'translate', q: split(x.b)[0], to: w.lang }, o), () => ({ text: 'Okay, leaving it.' }), o) }; } } }
