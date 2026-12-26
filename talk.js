@@ -1,0 +1,151 @@
+'use strict';
+/* The talking assistant. Listens through the laptop (private, nothing leaves the house) or, without it, through the browser's own speech service. */
+const Talk = (() => {
+  const PHRASES = ['hey guru', 'hey krishna', 'hey arjuna', 'hey buddha', 'wake up socrates', 'hey plato', 'hey deadpool'];
+  // The studio voice and YouTube belong to a linked laptop, so they are only offered once there is one.
+  const mine = () => !!(PC || Lap.cfg), base = 'hey guru, hey krishna, wake up socrates';
+  const DEF = { wake: false, words: base + (load('laptop', null) || location.port === '8791' ? ', hey deadpool' : ''), voice: 'studio', lang: 'en', speak: true };
+  let set = { ...DEF, ...load('talk', {}) }; if (set.words === 'hey deadpool, wake up deadpool') set.words = DEF.words; let mic = null, rec = null, mode = 'idle', busy = false, mouth = null, heldBook = false, cmdT, turn = 0, warm = false;
+  const near = () => PC || Lap.info, state = t => $('tkState').textContent = t, keepSet = o => { set = { ...set, ...o }; store('talk', set); };
+  const squash = t => t.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
+
+  /* ---- wake phrase: forgiving about small mishearings such as "dead pool" or "deadpol" ---- */
+  function dist(a, b) { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1])); p = q; } return p[b.length]; }
+  /** What was asked after the wake phrase ('' for the phrase alone), or null when it was not said near the start. */
+  function woke(text) {
+    // The small listener on this device often spells "Guru" as "Gear Roo", and may join it to the next word.
+    text = text.replace(/^(\W*(?:hey|hay|hi|he)\W+)(?:g(?:ea|ee|e|u|oo|i|ue)r+\W*r?(?:oo|ou|u)|goo\W*roo|your\W+room?(?=\W))/i, '$1guru ');
+    const ws = text.trim().split(/\s+/);
+    for (const w of set.words.split(',').map(squash).filter(x => x.length > 3)) for (let from = 0; from < Math.min(3, ws.length); from++) for (let n = 1; n <= 5 && from + n <= ws.length; n++) {
+      const s = squash(ws.slice(from, from + n).join('')); if (s[0] === w[0] && Math.abs(s.length - w.length) <= 2 && dist(s, w) <= (w.length > 9 ? 2 : 1)) return ws.slice(from + n).join(' ').replace(/^[\s,.!?-]+/, '');
+    }
+    return null;
+  }
+
+  /* ---- microphone: cuts speech into utterances ---- */
+  const WORK = `registerProcessor('cut', class extends AudioWorkletProcessor {
+    constructor() { super(); this.pre = []; this.buf = null; this.hot = 0; this.still = 0; this.floor = .004; this.off = false; this.port.onmessage = e => { this.off = e.data; if (this.off) { this.buf = null; this.pre = []; this.hot = 0; } }; }
+    process([i]) { const c = i[0]; if (!c || this.off) return true; let s = 0; for (const x of c) s += x * x; const v = Math.sqrt(s / c.length), loud = v > Math.max(.008, this.floor * 3);
+      if (!loud) this.floor += (v - this.floor) * .02; else this.floor += (v - this.floor) * .0004;
+      const k = c.slice();
+      if (!this.buf) { this.pre.push(k); if (this.pre.length > 50) this.pre.shift(); this.hot = loud ? this.hot + 1 : Math.max(0, this.hot - 1); if (this.hot > 10) { this.buf = this.pre; this.pre = []; this.still = 0; this.hot = 0; this.port.postMessage('start'); } }
+      else { this.buf.push(k); this.still = loud ? 0 : this.still + 1; if (this.still > 90 || this.buf.length > 1500) { const n = this.buf.reduce((a, x) => a + x.length, 0), o = new Int16Array(n); let p = 0; for (const x of this.buf) for (const y of x) o[p++] = Math.max(-1, Math.min(1, y)) * 32767; this.buf = null; this.port.postMessage(o.buffer, [o.buffer]); } }
+      return true; } });`;
+  async function openMic(stream) {
+    if (mic) return; if (!stream && !navigator.mediaDevices?.getUserMedia) throw Error('The microphone only works on the laptop page or on the secure (https) version of this player.');
+    stream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).catch(e => { throw Error(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this page, then try again.' : 'No microphone was found.'); });
+    const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORK], { type: 'text/javascript' }))); await c.resume();
+    const n = new AudioWorkletNode(c, 'cut'), s = c.createMediaStreamSource(stream); s.connect(n); n.connect(new GainNode(c, { gain: 0 })).connect(c.destination);
+    n.port.onmessage = e => { if (e.data === 'start') { if (mode === 'ask') { clearTimeout(cmdT); state('Listening...'); } return; } utter(e.data); };
+    mic = { c, s, n, stream };
+  }
+  // The voice stops whatever is being heard, a book or a verse, and later continues the same one.
+  const live = () => playing() || Shl.on, halt = () => { if (Shl.on) Shl.pause(); if (playing()) { stop(); tick(); } }, again = () => { if (Shl.held) Shl.play(); else if (cur?.ready && !playing()) toggle(); };
+  function closeMic() { mic?.stream.getTracks().forEach(t => t.stop()); mic?.c.close(); mic = null; const r = rec; rec = null; r?.abort(); }
+  const deaf = on => mic?.n.port.postMessage(on);
+  async function utter(buf) {
+    if (busy) return; if (mode !== 'ask' && !set.wake) return; const asking = mode === 'ask'; if (asking) state('Understanding...');
+    try { if (!near()) { const f = Float32Array.from(new Int16Array(buf), x => x / 32768); return await heard(await Ear.hear(f.slice(-16000 * 29), set.lang)); } const j = await Lap.call('api/hear', { body: new Blob([buf]), type: 'application/octet-stream', wait: 60000, head: { 'X-Lang': set.lang, 'X-Hot': encodeURIComponent(set.words) } }); await heard(j.text); }
+    catch (e) { if (asking) { reply(e.message); rest(); } }
+  }
+  /** Without the laptop: the browser's own speech service. */
+  function browserEars() {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition; if (!R) throw Error('This browser cannot listen by itself. Connect the laptop, or type below.');
+    if (rec) return; const r = rec = new R(); r.lang = set.lang === 'hi' ? 'hi-IN' : 'en-IN'; r.continuous = false; r.interimResults = false; let bad = 0;
+    r.onresult = e => { bad = 0; const t = e.results[e.results.length - 1][0].transcript; if (!busy && (mode === 'ask' || set.wake)) heard(t); };
+    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { keepSet({ wake: false }); reply('The microphone is blocked. Allow it for this page, then try again.'); rec = null; } else if (e.error === 'network') { reply('Listening without the laptop needs internet.'); bad = 9; } else if (e.error !== 'no-speech' && e.error !== 'aborted') bad++; };
+    r.onend = () => { if (rec !== r) return; if (!busy && !document.hidden && bad < 4 && (set.wake || mode === 'ask')) setTimeout(() => { if (rec === r && !busy) try { r.start(); } catch { } }, 250); else if (!busy) rec = null; };
+    r.start();
+  }
+  async function ears(stream) { if (!PC && !Lap.info && Lap.cfg) await Lap.connect(); if (near() || stream || Ear.saved(set.lang === 'hi' ? 'hear-hi' : 'hear')) { if (!near()) Ear.ensure(set.lang === 'hi' ? 'hear-hi' : 'hear').catch(() => { }); await openMic(stream); } else browserEars(); }
+
+  /* ---- conversation ---- */
+  async function heard(text) {
+    text = (text || '').trim(); if (!text || busy) return;
+    if (mode !== 'ask') { const ask = woke(text); if (ask === null) return; show(); if (!heldBook && live()) { heldBook = true; halt(); } if (ask.length < 3) { chime(); return listen(); } text = ask; }
+    else { const w = woke(text); if (w !== null) { if (w.length < 3) return listen(); text = w; } }
+    await run(text, true);
+  }
+  function listen() { mode = 'ask'; state('Listening...'); $('tkMic').classList.add('on'); clearTimeout(cmdT); cmdT = setTimeout(() => { if (mode === 'ask' && !busy) { reply(''); rest(); } }, 9000); }
+  function rest() { mode = 'idle'; clearTimeout(cmdT); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); }
+  function chime() { const c = new AudioContext(), o = new OscillatorNode(c, { frequency: 660 }), g = new GainNode(c, { gain: .08 }); o.connect(g).connect(c.destination); o.start(); o.frequency.setValueAtTime(880, c.currentTime + .09); g.gain.setTargetAtTime(0, c.currentTime + .16, .03); setTimeout(() => c.close(), 500); }
+  const show = () => { $('tk').hidden = false; }, reply = t => { $('tkSay').textContent = t; };
+  async function run(text, loud) {
+    busy = true; clearTimeout(cmdT); deaf(true); const my = ++turn; show(); $('tkYou').textContent = `"${text}"`; reply(''); $('tkHits').textContent = ''; state('Thinking...'); const was = heldBook || live(), at = cur; halt();
+    let r; try { r = await command(text, { talk: true, was, hits: $('tkHits'), note: reply }); } catch (e) { r = { text: e.message }; }
+    if (my !== turn) return; reply(r.text || ''); let resume = !r.more && (r.go || (r.keep !== false && was && cur === at));
+    heldBook = !!r.more && was; if (r.text && set.speak && loud) { state('Speaking...'); await speakOut(r.text); if (my !== turn) return; }
+    if (resume) again();
+    busy = false; deaf(false); if (r.more && loud && (mic || rec)) listen(); else rest(); if (rec) try { rec.start(); } catch { }
+    return r;
+  }
+  function hush() { turn++; mouth?.(); mouth = null; busy = false; deaf(false); }
+  async function speakOut(text) {
+    const my = turn, bits = text.replace(/https?:\S+/g, '').match(/[^.!?\u0964]+[.!?\u0964]*\s*/g)?.map(s => s.trim()).filter(Boolean) || [], hindi = /[\u0900-\u097F]/, lines = []; for (const b of bits) if (lines.length && (lines.at(-1) + b).length < 90) lines[lines.length - 1] += ' ' + b; else lines.push(b);
+    const studio = set.voice === 'studio' && near()?.talk, c = studio ? new AudioContext() : null;
+    const get = t => studio && !hindi.test(t) ? Lap.call('api/speak', { body: { text: t }, raw: true, wait: 60000 }).then(b => b.arrayBuffer()).catch(() => null) : null; let next = get(lines[0] || '');
+    try {
+      for (let i = 0; i < lines.length && my === turn; i++) {
+        const b = await next; next = i + 1 < lines.length ? get(lines[i + 1]) : null; if (my !== turn) return;
+        if (b && b.byteLength > 1000) { const a = new Int16Array(b, 4), f = Float32Array.from(a, x => x / 32768), ab = new AudioBuffer({ length: f.length, sampleRate: new DataView(b).getInt32(0, true) }); ab.copyToChannel(f, 0); const s = new AudioBufferSourceNode(c, { buffer: ab }); s.connect(c.destination); if (Talk.tap) s.connect(Talk.tap(c)); await new Promise(ok => { s.onended = ok; mouth = () => { s.stop(); ok(); }; s.start(); }); }
+        else await new Promise(ok => { const u = utter1(lines[i], hindi.test(lines[i]) ? 'hi' : 'en'); u.onend = u.onerror = ok; mouth = () => { Natural.cancel(); ok(); }; Natural.speak(u); });
+      }
+    } finally { c?.close(); mouth = null; }
+  }
+
+  /* ---- panel ---- */
+  const TRYS = ['Play Osho Geeta Darshan', 'Search YouTube for Meditations by Marcus Aurelius', 'Find me the book Siddhartha', 'What did he just say?', 'Which scriptures are related to this?', 'Google this phrase', 'Speed up', 'Go back 2 minutes', 'Sleep in 30 minutes'];
+  function open() { show(); if (!$('tkSay').textContent && !busy) { reply('What would you like to hear?'); $('tkHits').replaceChildren(el('div', { className: 'chips' }, ...TRYS.filter(t => mine() || !/YouTube/.test(t)).map(t => el('button', { type: 'button', textContent: t, onclick: () => run(t, true) })))); } if (mode !== 'ask' && !busy) rest(); Lap.connect().then(ok => { if (ok && Lap.info.talk && !warm) { warm = true; Lap.call('api/hear', { body: new Blob([new Int16Array(16000)]), type: 'application/octet-stream', wait: 90000 }).catch(() => { }); if (set.voice === 'studio') Lap.call('api/speak', { body: { text: 'Hello there.' }, raw: true, wait: 90000 }).catch(() => { }); } }); }
+  async function tap() { if (busy) { hush(); rest(); return; } if (mode === 'ask') return rest(); try { await ears(); if (live()) { heldBook = true; halt(); } listen(); } catch (e) { reply(e.message); } }
+  function opts() {
+    const o = $('tkOpts'); if (!o.hidden) { o.hidden = true; return; } o.hidden = false; const n = near(), check = (k, t, f) => el('label', {}, el('input', { type: 'checkbox', checked: set[k], onchange: async e => { keepSet({ [k]: e.target.checked }); await f?.(e.target); } }), t);
+    const pick = (k, t, l) => { const s = el('select', { onchange: () => { keepSet({ [k]: s.value }); if (rec) { closeMic(); if (set.wake) ears().catch(() => { }); } } }, ...l.map(([v, x]) => el('option', { value: v, textContent: x }))); s.value = set[k]; if (s.selectedIndex < 0) s.selectedIndex = 0; return el('label', {}, t, s); };
+    const has = p => set.words.split(',').map(x => x.trim().toLowerCase()).includes(p), chips = () => el('div', { className: 'chips' }, ...PHRASES.filter(p => mine() || has(p) || !/deadpool/.test(p)).map(p => { const b = el('button', { type: 'button', textContent: p.replace(/\b\w/g, c => c.toUpperCase()), onclick: () => { const l = set.words.split(',').map(x => x.trim()).filter(Boolean), n = has(p) ? l.filter(x => x.toLowerCase() !== p) : [...l, p]; if (!n.length) return say('Keep at least one phrase'); keepSet({ words: n.join(', ') }); w.value = set.words; b.setAttribute('aria-pressed', has(p)); b.className = has(p) ? 'pri' : ''; if (mode !== 'ask' && !busy) rest(); } }); b.className = has(p) ? 'pri' : ''; b.setAttribute('aria-pressed', has(p)); return b; }));
+    const w = el('input', { value: set.words, ariaLabel: 'Wake phrases', onchange: () => { keepSet({ words: w.value.trim() || DEF.words }); w.value = set.words; rest(); } });
+    o.replaceChildren(check('wake', 'Wake up when I say the phrase', async b => { try { if (set.wake) await ears(); rest(); } catch (e) { b.checked = false; keepSet({ wake: false }); reply(e.message); } }), el('div', {}, el('p', { textContent: 'Wake phrases. Tap to turn one on or off.' }), chips()), el('label', {}, 'Your own phrases, separated by commas', w), pick('voice', 'Voice', [...mine() ? [['studio', `${n?.talk || 'Deadpool'} from Voice Studio (needs the laptop)`]] : [], ['natural', 'Natural voice from this device']]), pick('lang', 'I speak', [['en', 'English'], ['hi', 'Hindi']]), check('speak', 'Answer out loud'),
+      n || AI.saved() ? '' : btn('Set up the offline AI for open questions', async e => { try { if (await AI.ensure(t => e.target.textContent = t)) { opts(); opts(); say('The offline AI is ready'); } } catch (x) { say(x.message); } }),
+      n || Ear.saved('hear') ? '' : btn('Set up private listening on this device', async e => { try { if (await Ear.ensure('hear', t => e.target.textContent = t)) { closeMic(); opts(); opts(); say('Private listening is ready'); } } catch (x) { say(x.message); } }),
+      el('p', { className: 'dim', textContent: (n ? 'Your voice is understood on your own laptop and goes nowhere else.' : Ear.saved('hear') ? 'Your voice is understood on this device and goes nowhere else.' : 'Without the laptop, this browser sends your voice to its maker to understand it, for example Google in Chrome.') + ' The wake phrase works only while this page is open on the screen.' }));
+  }
+  function setup() {
+    icon($('tkMic'), 'mic'); icon($('tkSet'), 'more'); icon($('tkX'), 'down'); $('tkMic').onclick = tap; $('tkSet').onclick = opts;
+    $('tkX').onclick = () => { hush(); asking = null; rest(); $('tk').hidden = true; $('tkOpts').hidden = true; reply(''); $('tkYou').textContent = ''; };
+    $('tkForm').onsubmit = e => { e.preventDefault(); const t = $('tkQ').value.trim(); $('tkQ').value = ''; if (t) { hush(); run(t, true); } };
+    // After a reload the microphone may start only once the page has been touched.
+    if (set.wake) addEventListener('pointerdown', () => { if (set.wake && !mic && !rec) ears().then(rest, () => { }); }, { once: true });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && set.wake && !mic && navigator.userActivation?.hasBeenActive) ears().then(rest, () => { }); });
+  }
+  /** Says something the assistant was not asked just now, such as a finished book. */
+  async function tell(t) { say(t); if (busy || mode !== 'idle' || $('tk').hidden) return; reply(t); if (!set.speak) return; const was = live(); halt(); busy = true; deaf(true); const my = ++turn; await speakOut(t); if (my !== turn) return; busy = false; deaf(false); if (was) again(); rest(); }
+  setTimeout(setup);
+  return { open, run, tell, woke, ears, hush, tap: null, get set() { return set; }, change: keepSet, get mode() { return mode; } };
+})();
+
+/* ---------- what was just said, and what it relates to ---------- */
+async function justSaid() {
+  if (!cur) throw Error('Nothing is open. Play something first.');
+  if (segs.length && si >= 0) return segs.slice(Math.max(0, si - 2), si + 1).map(s => s.t).join(' ');
+  if (cur.b.kind === 'text') throw Error('Start reading first.');
+  if (!await Lap.connect()) { const t = await Local.moment(x => $('tkSay').textContent = x); if (!t) throw Error('I could not make out any words just before this point.'); return t; }
+  const f = cur.b.parts[cur.i].f, j = await Lap.call('api/moment', { body: { at: au.currentTime, ...(cur.b.online === 'Osho World' ? { osho: f.path } : { path: f.path }) }, wait: 90000 }); if (!j.text) throw Error('I could not make out any words just before this point.'); return j.text;
+}
+const CONCEPT = { death: 'death die born soul eternal indestructible body', soul: 'self soul eternal unborn', fear: 'fear fearless', anger: 'anger wrath desire delusion', desire: 'desire craving attachment senses', duty: 'duty action work fruits dharma', work: 'action work duty fruits', result: 'fruits action attachment', mind: 'mind restless senses control practice', meditation: 'meditation yoga mind steady lamp', love: 'devotion love devotee', god: 'lord supreme brahman devotee', truth: 'truth real unreal', ego: 'ego egoism mine doer', grief: 'grieve sorrow lament wise', peace: 'peace tranquil desire', knowledge: 'knowledge wisdom ignorance', freedom: 'liberation free bondage' };
+/** Verses that speak about the same thing. Only verses that exist in Shloka Studio can be shown. */
+async function related(text, note) {
+  const w = await verses(), smart = await AI.ready(); let terms = [text];
+  if (w.verseCount('Bhagavad Gita') < 650 && navigator.onLine && !load('gitaTried', 0)) { store('gitaTried', Date.now()); note('Getting all 700 Gita verses, once...'); await Promise.race([w.loadScripture('gita_all').catch(() => { }), new Promise(r => setTimeout(r, 60000))]); if (w.verseCount('Bhagavad Gita') < 600) store('gitaTried', 0); }
+  note('Looking through ' + w.verseCount() + ' verses...');
+  for (const [k, v] of Object.entries(CONCEPT)) if (new RegExp('\\b' + k, 'i').test(text)) terms.push(v);
+  if (smart) try { const j = await AI.json([{ role: 'system', content: 'Name the ideas in the passage using words an English translation of the Bhagavad Gita or Upanishads would use. Reply only with JSON: {"words":["8 to 14 single English words"]}' }, { role: 'user', content: text.slice(0, 900) }], 200); if (Array.isArray(j.words)) terms = [...terms, ...j.words.map(String).slice(0, 14)]; } catch { }
+  const cand = w.findVerses(terms, 10).filter(v => v.shared.length || v.score > 1); if (!cand.length) return []; let good = cand.filter(v => v.score > cand[0].score * .72).slice(0, 3);
+  if (smart) try { // the AI may only drop or keep verses that already share words with the passage; the reasons shown are the shared words themselves
+    const j = await AI.json([{ role: 'system', content: 'You compare a passage with numbered verses. List the numbers of up to 3 verses that truly speak about the same idea. If none does, return an empty list. Reply only with JSON: {"pick":[numbers]}' }, { role: 'user', content: `Passage: ${text.slice(0, 900)}\n\nVerses:\n${cand.map((v, i) => `${i + 1}. ${v.translation.slice(0, 260)}`).join('\n')}` }], 60);
+    if (Array.isArray(j.pick)) { const p = j.pick.map(n => cand[Math.round(+n) - 1]).filter(Boolean); if (p.length) good = [...new Set([cand[0], ...p])].sort((a, b) => b.score - a.score).slice(0, 3); }
+  } catch { }
+  const pick = good.map(v => ({ v, why: v.shared.length ? 'Matched on: ' + v.shared.join(', ') : 'Matched on its theme' }));
+  return pick;
+}
+/** A short summary to read aloud. Google itself does not let pages read its results. */
+async function wiki(q, lang) {
+  try { const u = `https://${lang}.wikipedia.org/w/api.php?` + new URLSearchParams({ action: 'query', generator: 'search', gsrsearch: q.slice(0, 200), gsrlimit: '1', prop: 'extracts', exintro: '1', explaintext: '1', exsentences: '2', format: 'json', origin: '*' }), j = await (await fetch(u, { signal: AbortSignal.timeout(9000) })).json(), p = Object.values(j.query?.pages || {})[0]; return p?.extract ? { title: p.title, text: p.extract.replace(/\s*\([^)]*\)/g, '').trim() } : null; } catch { return null; }
+}

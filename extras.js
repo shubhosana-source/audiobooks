@@ -1,0 +1,320 @@
+'use strict';
+/* Laptop link, free book search, assistant, sound controls and verse search. Loaded after index.html's own script. */
+const SITE = ''; // web address of the published player, used in the phone pairing code
+
+/* ---------- laptop link (same Wi-Fi or USB tethering) ---------- */
+const Lap = {
+  info: null, at: '', get cfg() { return load('laptop', null); },
+  async call(path, { body, type = 'application/json', raw, wait = 30000, head } = {}) {
+    const near = !!PC, url = (near ? '' : `http://${this.at}/`) + path, o = { headers: { ...head }, signal: AbortSignal.timeout(wait) };
+    if (!near) { o.headers['X-Key'] = this.cfg.k; o.targetAddressSpace = 'local'; }
+    if (body !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = type; o.headers['X-Player'] = '1'; o.body = type === 'application/json' ? JSON.stringify(body) : body; }
+    const r = await fetch(url, o); if (raw && r.ok) return r.blob();
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw Error(j.error || 'The laptop reported an error'); return j;
+  },
+  async connect() {
+    if (PC) { this.info = PC; return true; }
+    const c = this.cfg; if (!c) { this.info = null; return false; }
+    const probe = async a => { const r = await fetch(`http://${a}/api/hello`, { headers: { 'X-Key': c.k }, targetAddressSpace: 'local', signal: AbortSignal.timeout(4000) }); const j = await r.json(); if (!r.ok || j.app !== 'audiobook-player') throw Error(); return [a, j]; };
+    try { const [a, j] = await Promise.any(c.a.map(probe)); this.at = a; this.info = j; store('laptop', { ...c, a: [...new Set([a, ...j.addresses, ...c.a])].slice(0, 8) }); }
+    catch { this.info = null; }
+    paintLap(); return !!this.info;
+  },
+  async need() {
+    if (await this.connect()) return true;
+    say(this.cfg ? 'Laptop not connected. Open the player on the laptop, then use the same Wi-Fi or USB tethering.' : 'Pair your laptop first, under Create.'); return false;
+  }
+};
+function paintLap() { if (!PC) $('lapState').textContent = Lap.info ? 'Connected to your laptop.' : Lap.cfg ? 'Laptop not connected. Generating new audio needs the same Wi-Fi or a USB cable with tethering on.' : 'Not paired yet. On the laptop, open the player, open Create, turn on Phone link and scan the code.'; }
+function pair(code) {
+  try { const c = JSON.parse(atob(code.trim().replace(/^.*#link=/, '').replace(/-/g, '+').replace(/_/g, '/'))); if (!Array.isArray(c.a) || !c.k || !c.a.every(a => /^[a-z0-9.-]+:\d+$/i.test(a))) throw 0; store('laptop', { a: c.a, k: c.k }); Lap.connect().then(ok => { say(ok ? 'Laptop connected' : 'Code saved, but the laptop did not answer yet'); }); }
+  catch { say('That pairing code is not valid'); }
+}
+$('lapPair').onclick = () => { if ($('lapCode').value.trim()) { pair($('lapCode').value); $('lapCode').value = ''; } else Lap.connect().then(ok => say(ok ? 'Laptop connected' : 'Laptop not found')); };
+async function paintLink(j) {
+  $('lapState').textContent = j.on ? 'Phone link is on. Scan this with your phone camera. Anyone with this code can use your library, so keep it private.' : 'Phone link is off. Turning it on lets your phone reach this laptop over your own Wi-Fi or USB cable. Windows may ask you to allow it on private networks.';
+  $('lapOn').textContent = j.on ? 'Turn off' : 'Turn on phone link'; $('lapQr').textContent = '';
+  if (!j.on) return;
+  const link = SITE ? SITE + '#link=' + j.code : j.pages[0];
+  try { if (!window.qrcode) await new Promise((ok, no) => document.head.append(el('script', { src: 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js', onload: ok, onerror: no }))); const q = qrcode(0, 'M'); q.addData(link); q.make(); $('lapQr').append(el('img', { src: q.createDataURL(5, 4), alt: 'Pairing code', style: 'max-width:100%;border-radius:8px' })); } catch { }
+  $('lapQr').append(el('p', {}, el('button', { textContent: 'Copy pairing code', onclick: () => navigator.clipboard.writeText(j.code).then(() => say('Copied')) })));
+}
+$('lapOn').onclick = async () => { try { const j = await Lap.call('api/link'); paintLink(await Lap.call('api/link', { body: { on: !j.on } })); } catch (e) { say(e.message); } };
+$('lapBooks').onclick = async () => {
+  if (!await Lap.need()) return; const box = $('lapList'); box.textContent = 'Loading...';
+  try {
+    const { files } = await Lap.call('api/books'), have = new Set((await ownFiles()).map(f => f.path)); box.textContent = '';
+    for (const b of group(files.map(p => ({ path: p })))) { const fs = b.parts.flatMap(p => [...Object.values(p.subs || {}), p.f]).map(f => f.path), all = fs.every(p => have.has(p));
+      box.append(el('div', { className: 'row sp hit' }, el('span', { textContent: b.title }), el('button', { textContent: all ? 'Saved' : 'Save', disabled: all, onclick: async e => { const t = e.target; t.disabled = true; try { let n = 0; for (const p of fs) { if (!have.has(p)) await grab(p); t.textContent = `${++n} of ${fs.length}`; } t.textContent = 'Saved'; refresh(); } catch (x) { t.textContent = 'Try again'; t.disabled = false; say(x.message); } } }))); }
+    if (!box.childNodes.length) box.textContent = 'The laptop library is empty.';
+  } catch (e) { box.textContent = e.message; }
+};
+async function grab(p) { const b = await Lap.call('media/' + p.split('/').map(encodeURIComponent).join('/'), { raw: true, wait: 900000 }); await navigator.storage?.persist?.(); await idb('files', 'readwrite', s => s.put(b, p)); }
+
+/* ---------- ebook to audiobook with the laptop voice ---------- */
+function toParts(ss, max = 24000) {
+  const paras = []; for (const s of ss) { if (s.p || !paras.length) paras.push([]); const q = paras.at(-1), last = q.length - 1; if (last >= 0 && (q[last] + ' ' + s.t).length <= 200) q[last] += ' ' + s.t; else q.push(s.t); }
+  const parts = []; let cur = [], n = 0;
+  for (const p of paras) { const len = p.join(' ').length, head = /^(chapter|book|part|act|canto|letter|section)\b/i.test(p[0]) && len < 120; if (cur.length && (n + len > max || head && n > max / 4)) { parts.push(cur); cur = []; n = 0; } cur.push(p); n += len; }
+  if (cur.length) parts.push(cur); return parts.map((q, i) => ({ name: 'Part ' + String(i + 1).padStart(2, '0'), paras: q }));
+}
+const share = (t, re) => (t.match(re) || []).length / (t.match(/\p{L}/gu)?.length || 1);
+const SCRIPT = [['hi', /[\u0900-\u097F]/g], ['bn', /[\u0980-\u09FF]/g], ['pa', /[\u0A00-\u0A7F]/g], ['gu', /[\u0A80-\u0AFF]/g], ['ta', /[\u0B80-\u0BFF]/g], ['te', /[\u0C00-\u0C7F]/g], ['kn', /[\u0C80-\u0CFF]/g], ['ml', /[\u0D00-\u0D7F]/g], ['ru', /[\u0400-\u04FF]/g], ['el', /[\u0370-\u03FF]/g], ['he', /[\u0590-\u05FF]/g], ['ar', /[\u0600-\u06FF]/g], ['ja', /[\u3040-\u30FF]/g], ['ko', /[\uAC00-\uD7AF]/g], ['zh', /[\u4E00-\u9FFF]/g]];
+const NAMES = { Danish: 'da', Dutch: 'nl', Finnish: 'fi', French: 'fr', German: 'de', Italian: 'it', Malay: 'ms', Norwegian: 'no', Polish: 'pl', Portuguese: 'pt', Spanish: 'es', Swahili: 'sw', Swedish: 'sv', Turkish: 'tr', Marathi: 'mr', Urdu: 'ur' };
+/** Language of a text: a name in the title such as "(French)" wins, then the script. */
+function langOf(title, t) { const m = title.match(/\((\w+)\)/g)?.map(x => NAMES[x.slice(1, -1)]).find(Boolean); return m || SCRIPT.find(([, re]) => share(t, re) > .3)?.[0] || 'en'; }
+async function bookText(b) {
+  if (b.kind === 'text') { if (cur?.b === b && segs.length) return segs; const p = b.parts[0], f = await p.f.get(); return toSegs(p.f.ext === 'epub' ? await epubText(f) : await f.text()); } const all = [];
+  for (const p of b.parts) { const k = p.subs && SUB.find(x => p.subs[x]); if (!k) throw Error(b.parts.length > 1 ? `"${p.name}" has no subtitles yet. Make subtitles first.` : 'This audiobook has no subtitles yet. Make subtitles first.'); parseSubs(await (await p.subs[k].get()).text(), k).forEach((s, i) => all.push({ t: s.t, p: i % 8 === 0 })); }
+  return all;
+}
+async function narrateBook(b) {
+  if (!await Lap.connect()) return Local.ask(b); const d = $('mk'); let ss; try { ss = await bookText(b); } catch (e) { return say(e.message); } if (!ss.length) return say('This book has no text to read');
+  const from = langOf(b.title, ss.slice(0, 300).map(s => s.t).join(' ')), { voice, langs, ai } = Lap.info, parts = toParts(ss), secs = ss.reduce((a, s) => a + s.t.length, 0) / 15.5, sel = $('mkLang'); sel.textContent = '';
+  const add = (c, t) => sel.append(el('option', { value: c, textContent: t })); if (b.kind === 'text') add(from, `${langs[from]} (original)`);
+  if (ai) for (const [c, n] of Object.entries(langs)) if (c !== from) add(c, 'Translate to ' + n);
+  if (!sel.options.length) return say('Start Ollama on the laptop to translate'); $('mkName').textContent = b.title;
+  const paint = () => { const c = sel.value, tr = c !== from, can = voice.includes(c), len = secs < 5400 ? Math.max(1, Math.round(secs / 60)) + ' minutes' : (secs / 3600).toFixed(1) + ' hours';
+    $('mkGo').disabled = !can && !tr; $('mkInfo').textContent = (can ? `Laptop voice, about ${len}, ${parts.length} part${parts.length > 1 ? 's' : ''}.` : tr ? `Voice Studio cannot speak ${langs[c]} yet. The translation is saved as an ebook that this device's own voice reads.` : `Voice Studio cannot speak ${langs[c]} yet. Press Play to hear this device's own voice.`) + (tr ? ' The translation is made by AI and can contain mistakes.' : '') + ' Keep the laptop on.'; };
+  sel.onchange = paint; paint(); d.showModal();
+  $('mkGo').onclick = async () => { d.close(); const lang = sel.value; try { const r = await Lap.call('api/narrate', { body: { title: b.title, parts: $('mkTry').checked ? parts.slice(0, 1) : parts, lang, translate: lang !== from } }); if (!PC) store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: $('mkTry').checked ? 1 : parts.length, text: !r.audio }]); say('The laptop has started. Progress is shown ' + (PC ? 'under Create.' : 'on the main page.')); PC ? watch() : sync(); } catch (e) { say(e.message); } };
+}
+let syT; async function sync() {
+  clearTimeout(syT); const todo = load('pending', []); $('making').textContent = ''; if (PC || !todo.length) return;
+  let next = 10000;
+  if (!await Lap.connect()) { $('making').append(el('p', { textContent: `Waiting for the laptop: ${todo.map(p => p.name).join(', ')}. Connect to the same Wi-Fi or by USB tethering.` })); next = 30000; }
+  else try {
+    const { files } = await Lap.call('api/books'), jobs = await Lap.call('api/jobs'), own = new Set((await ownFiles()).map(f => f.path)); let got = false;
+    for (const p of todo) {
+      if (p.ref) { // links and talks: the job itself lists the files it made
+        const job = jobs.find(j => j.ref === p.ref), fs = job?.files || []; for (const f of fs.filter(f => !own.has(f))) { await grab(f); own.add(f); got = true; }
+        const end = job?.done && !/^failed/.test(job.state); if (end && after[p.ref]) { const f = after[p.ref]; delete after[p.ref]; store('pending', load('pending', []).filter(x => x.ref !== p.ref)); f(job); continue; } if (end) { store('pending', load('pending', []).filter(x => x.ref !== p.ref)); say(job.name + ' is ready offline'); continue; }
+        $('making').append(el('div', { className: 'row sp hit' }, el('span', { textContent: `${job?.name || p.name}: ${job ? job.state : 'the laptop was restarted. Add it again to continue.'}` }), el('button', { textContent: !job || job.done ? 'Dismiss' : 'Stop', onclick: async () => { if (job && !job.done) await Lap.call('api/stop', { body: { id: job.id } }).catch(() => { }); store('pending', load('pending', []).filter(x => x.ref !== p.ref)); sync(); } }))); continue;
+      }
+      const pre = p.text ? `Translated ebooks/${p.name}.` : `Narrated ebooks/${p.name}/`, ext = p.text ? '.txt' : '.opus', mine = files.filter(f => f.startsWith(pre)), job = jobs.filter(j => j.name === p.name).at(-1);
+      if (!p.text || job?.done) for (const f of mine.filter(f => f.endsWith(ext) && !own.has(f))) { const v = f.replace(/opus$/, 'vtt'); if (!p.text && mine.includes(v)) await grab(v); await grab(f); own.add(f); got = true; }
+      const n = [...own].filter(f => f.startsWith(pre) && f.endsWith(ext)).length;
+      if (n >= p.n) { store('pending', load('pending', []).filter(x => x.name !== p.name)); say(p.name + ' is ready offline'); }
+      else { const over = !job || job.done; $('making').append(el('div', { className: 'row sp hit' }, el('span', { textContent: `${p.name}: ${n} of ${p.n} parts saved. ` + (job ? job.state : 'Not running. Open the ebook and make it again to continue.') }), el('button', { textContent: over ? 'Dismiss' : 'Stop', onclick: async () => { if (!over) await Lap.call('api/stop', { body: { id: job.id } }).catch(() => { }); store('pending', load('pending', []).filter(x => x.name !== p.name)); sync(); } }))); }
+    }
+    if (got) refresh();
+  } catch (e) { $('making').append(el('p', { textContent: 'Laptop: ' + e.message })); next = 30000; }
+  if (load('pending', []).length) syT = setTimeout(sync, next);
+}
+
+/* ---------- tools for the open book ---------- */
+$('pTools').onclick = () => {
+  const box = $('tools'), b = cur?.b; $('snd').hidden = true; if (!b || !box.hidden) { box.hidden = true; return; } box.textContent = ''; box.hidden = false;
+  const add = (t, f) => box.append(el('button', { textContent: t, onclick: () => { box.hidden = true; f(); } }));
+  const job = (api, t) => async () => { try { await Lap.call('api/' + api, { body: { title: b.title, paths: b.parts.map(p => p.f.path) } }); say(t); watch(); } catch (e) { say(e.message); } };
+  if (b.online) { const u = b.parts[cur.i].f.url; if (!b.id && OshoSave.has(u)) add('Remove the saved copy of this talk', () => OshoSave.drop(b, cur.i)); else add('Save this part offline', () => keep(b, b.id ? null : cur.i)); if (!b.id && !PC && Lap.info && !OshoSave.has(u)) add('Save it on this device without the laptop', () => Local.saveTalks(b, cur.i).then(() => say('Saving. Progress is on the main page.'), e => say(e.message))); if (b.parts.length > 1 && !b.id) add(`Save all ${b.parts.length} talks`, () => confirm(`Save all ${b.parts.length} talks? This downloads several hundred MB and can take a while.`) && keep(b)); add('Open the audio file', () => open(b.parts[cur.i].f.url, '_blank', 'noopener')); return; }
+  if (b.kind === 'audio') add('Save its words as an ebook', () => wordsToBook(b).catch(e => say(e.message)));
+  add(b.kind === 'text' ? 'Make audiobook or translate' : 'Translate this audiobook', () => narrateBook(b)); if (!PC && Lap.info) add('Make it on this device instead', () => Local.ask(b)); if (!PC && b.kind === 'audio' && !segs.length) add('Write the words of this part', () => Local.subs().catch(e => say(e.message)));
+  if (b.kind === 'audio' && PC && !b.own) { if (PC.voice.length) add('Make subtitles (English)', job('subtitles', 'Making subtitles. See progress under Create.')); add('Save a cleaned-up copy', job('repair', 'Cleaning the sound. See progress under Create.')); }
+  if (PC && PC.remote) add('Download to this phone', () => b.parts.flatMap(p => [p.f, ...Object.values(p.subs || {})]).forEach((f, i) => setTimeout(() => el('a', { href: f.url, download: f.path.split('/').pop() }).click(), i * 1200)));
+  if (PC && PC.phone && !b.own) add('Send to phone', () => $('pPhone').click());
+  if (b.own) add('Delete from this device', () => $('pDel').click());
+  if (!box.childNodes.length) box.append(el('p', { className: 'dim', textContent: 'No extra tools for this book here. Subtitles and sound cleaning run on the laptop.' }));
+};
+
+/* ---------- sound ---------- */
+const BANDS = [['gain', 'Volume boost', 0, 12], ['bass', 'Bass', -12, 12], ['voice', 'Voice clarity', -6, 12], ['treble', 'Treble', -15, 9], ['even', 'Even out loudness', 0, 10]];
+const PRESET = { Off: [0, 0, 0, 0, 0], 'Clear voice': [2, -3, 5, 1, 5], 'Old recording': [3, -6, 5, -9, 6], 'Noisy places': [6, -5, 6, 2, 9], 'Bedtime': [0, 2, -2, -7, 7], 'Warm and full': [1, 5, 2, -1, 4] };
+let ctx = null, nodes = null, snd = load('sound', PRESET.Off);
+function chain() {
+  if (ctx) return; ctx = new AudioContext(); const f = (type, frequency, Q = .8) => new BiquadFilterNode(ctx, { type, frequency, Q });
+  nodes = { cut: f('highpass', 60), bass: f('lowshelf', 180), voice: f('peaking', 2800, .9), treble: f('highshelf', 6000), even: new DynamicsCompressorNode(ctx, { attack: .01, release: .25, knee: 12 }), gain: new GainNode(ctx), lim: new DynamicsCompressorNode(ctx, { threshold: 0, ratio: 1, attack: .001, release: .12, knee: 0 }), soft: new WaveShaperNode(ctx) };
+  Object.values(nodes).reduce((a, b) => (a.connect(b), b)).connect(ctx.destination);
+  for (const e of [AUS[0], Natural.out]) ctx.createMediaElementSource(e).connect(nodes.cut);
+}
+// Unchanged up to 70% level, then gently rounded so peaks stay below the maximum.
+const SOFT = Float32Array.from({ length: 2049 }, (_, i) => { const x = i / 1024 - 1, a = Math.abs(x); return Math.sign(x) * (a < .7 ? a : .7 + .25 * Math.tanh((a - .7) / .25)); });
+function tune() {
+  if (!nodes && !snd.some(Boolean)) return; chain(); if (ctx.state === 'suspended') ctx.resume();
+  const [g, b, v, t, e] = snd, set = (p, x) => p.setTargetAtTime(x, ctx.currentTime, .03), on = snd.some(Boolean);
+  set(nodes.cut.frequency, on ? 75 : 10); set(nodes.bass.gain, b); set(nodes.voice.gain, v); set(nodes.treble.gain, t); set(nodes.even.threshold, -4 * e); set(nodes.even.ratio, 1 + e * .5);
+  // The browser's evening-out adds its own volume; take most of that back so the sound never overloads and crackles.
+  const extra = .6 * 4 * e * (1 - 1 / (1 + e * .5)); set(nodes.gain.gain, 10 ** ((g - extra * .3) / 20)); set(nodes.lim.threshold, on ? -4 : 0); set(nodes.lim.ratio, on ? 20 : 1); nodes.soft.curve = on ? SOFT : null;
+}
+function paintSound() {
+  const box = $('snd'); box.textContent = ''; const s = el('select', { ariaLabel: 'Sound preset' }); for (const k of [...Object.keys(PRESET), 'My own']) s.append(el('option', { textContent: k }));
+  s.value = Object.keys(PRESET).find(k => PRESET[k].every((x, i) => x === snd[i])) || 'My own'; s.onchange = () => { if (PRESET[s.value]) { snd = [...PRESET[s.value]]; store('sound', snd); tune(); paintSound(); } };
+  box.append(el('label', {}, 'Preset', s)); BANDS.forEach(([, n, lo, hi], i) => { const r = el('input', { type: 'range', min: lo, max: hi, step: 1, value: snd[i] }); r.oninput = () => { snd = snd.map((x, k) => k === i ? +r.value : x); store('sound', snd); tune(); s.value = 'My own'; }; box.append(el('label', {}, n, r)); });
+}
+$('bSound').onclick = () => { $('tools').hidden = true; $('snd').hidden = !$('snd').hidden; if (!$('snd').hidden) paintSound(); };
+for (const e of [AUS[0], Natural.out]) e.addEventListener('play', tune);
+
+/* ---------- free books online: LibriVox recordings and Project Gutenberg texts, both public domain ---------- */
+const safeQ = q => q.replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/'/g, ' ').trim().split(/\s+/).filter(w => !/^(the|a|an|of|by|and|book|audiobook|ebook)$/i.test(w)).slice(0, 8);
+async function findOnline(q) {
+  const ws = safeQ(q); if (!ws.length) return [];
+  const f = ws.map(w => `(title:"${w}" OR creator:"${w}")`).join(' AND ');
+  const ask = async (col, kind) => { const u = 'https://archive.org/advancedsearch.php?' + new URLSearchParams([['q', `collection:${col} AND ${f}`], ['fl[]', 'identifier'], ['fl[]', 'title'], ['fl[]', 'creator'], ['fl[]', 'downloads'], ['sort[]', 'downloads desc'], ['rows', '8'], ['output', 'json']]); const r = await fetch(u, { signal: AbortSignal.timeout(25000) }); return (await r.json()).response.docs.map(d => ({ ...d, kind })); };
+  const got = await Promise.allSettled([ask('librivoxaudio', 'audio'), ask('gutenberg', 'text')]); if (got.every(x => x.status === 'rejected')) throw Error('Book search needs internet'); return got.flatMap(x => x.value || []).filter(d => !/[\u0370-\u03FF\u0400-\u04FF\u3040-\u9FFF]/.test(d.title)); // no voice for these scripts
+}
+const pickText = fs => fs.filter(f => /\.txt$/i.test(f.name) && !/readme/i.test(f.name)).sort((a, b) => (/_djvu/i.test(a.name) - /_djvu/i.test(b.name)) || (/-0\.txt$/i.test(b.name) - /-0\.txt$/i.test(a.name)) || b.size - a.size)[0];
+async function getBook(d, note) {
+  if (PC) { await Lap.call('api/archive', { body: { id: d.identifier, kind: d.kind, title: String(d.title) } }); watch(); note('Downloading'); return; }
+  const get = f => `https://archive.org/download/${d.identifier}/${f.name.split('/').map(encodeURIComponent).join('/')}`, meta = await (await fetch('https://archive.org/metadata/' + d.identifier)).json(), title = clean(String(d.title));
+  await navigator.storage?.persist?.();
+  if (d.kind === 'text') { const f = pickText(meta.files); if (!f) throw Error('This book has no plain text version'); const buf = await (await fetch(get(f))).arrayBuffer(); let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { t = new TextDecoder('windows-1252').decode(buf); } await idb('files', 'readwrite', s => s.put(new Blob([t]), `Free ebooks/${title}.txt`)); }
+  else {
+    let fs = meta.files.filter(f => f.format === '64Kbps MP3'); if (!fs.length) fs = meta.files.filter(f => f.format === 'VBR MP3'); if (!fs.length) throw Error('No recordings found');
+    fs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })); const mb = Math.round(fs.reduce((a, f) => a + +f.size, 0) / 1e6); if (!confirm(`Download "${title}"? ${fs.length} parts, ${mb} MB.`)) return note('Get');
+    let n = 0; for (const f of fs) { const p = `LibriVox/${title}/${String(++n).padStart(2, '0')} ${clean(f.title || 'Part')}.mp3`; note(`${n} of ${fs.length}`); if (await idb('files', 'readonly', s => s.getKey(p))) continue; const r = await fetch(get(f)); if (!r.ok) throw Error('Download stopped. Try again to continue.'); const b = await r.blob(); await idb('files', 'readwrite', s => s.put(b, p)); }
+  }
+  note('Saved'); await refresh();
+}
+function paintFound(list, box) {
+  list = [...new Map(list.map(d => [d.identifier, d])).values()]; box.textContent = ''; if (!list.length) return;
+  for (const [kind, name] of [['audio', 'Free audiobooks, read by people'], ['text', 'Free ebooks, read aloud by this app']]) {
+    const l = list.filter(d => d.kind === kind); if (!l.length) continue;
+    box.append(el('section', { className: 'shelf fnd' }, el('header', {}, el('h2', { textContent: name })), el('div', { className: 'grid' }, ...l.map(d => {
+      const by = [d.creator].flat().filter(Boolean).slice(0, 2).join(', ') || 'Unknown author', btn = el('button', { textContent: 'Get', ariaLabel: 'Get ' + d.title }), note = t => { btn.textContent = t; btn.disabled = t !== 'Get' && t !== 'Try again'; };
+      btn.onclick = async () => { note('Starting'); try { await getBook(d, note); } catch (e) { note('Try again'); say(e.message); } };
+      const play = kind === 'audio' ? el('button', { textContent: 'Play', className: 'pri', ariaLabel: 'Play ' + d.title, onclick: async e => { const t = e.target; t.disabled = true; try { await streamBook(d); } catch (x) { say(x.message); } t.disabled = false; } }) : '';
+      return el('div', { className: 'bk' }, cover({ title: String(d.title), kind, shelf: by, parts: [{}] }), el('b', { className: 'n', textContent: String(d.title) }), el('span', { textContent: by }), play, btn);
+    }))));
+  }
+}
+
+/* ---------- assistant ---------- */
+const norm = t => t.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f']/g, '').match(/[\p{L}\p{N}\p{M}]+/gu) || [], FILL = new Set('the a an of by and to me my please book audiobook audio some something'.split(' '));
+const best = (q, min) => bestOf(q, books, min);
+function bestOf(q, books, min = .6) { const w = norm(q).filter(x => !FILL.has(x)); if (!w.length) return null; let top = null; for (const b of books) { const t = norm(b.title + ' ' + b.shelf), s = w.filter(x => t.some(y => y === x || x.length > 3 && y.startsWith(x))).length / w.length - b.title.length / 1e4; if (s >= min - .02 && (!top || s > top.s)) top = { b, s }; } return top?.b; }
+// "a free book about stoicism" -> "stoicism"
+const subject = q => q.replace(/^(?:(?:an?|some|any|the)\s+)?(?:(?:free|good|new|online)\s+)*(?:(?:(?:audio\s?|e-?)?books?|something|anything)\s+(?:about|on|by|of|called|named)\s+)/i, '') || q;
+const NUM = { half: .5, one: 1, a: 1, an: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
+const PLACES = [[/osho/i, 'osho', 'Osho World'], [/shlok|gita|vedant|scriptur/i, 'shlok', 'the scriptures'], [/folder/i, 'dirs', 'your folders'], [/ebook/i, 'text', 'your ebooks'], [/audio ?book|library/i, 'audio', 'your audiobooks'], [/create|make/i, 'make', 'Create'], [/free/i, 'find', 'free books'], [/home|main/i, 'home', 'the main page']];
+const THIS = /^(?:(?:this|that|the|what (?:he|she|it) (?:just )?said)(?: (?:last|current|same))?(?: (?:phrase|line|sentence|quote|passage|part|verse|words?))?|it)$/i;
+/** Turns a spoken or typed request into a command. Hindi requests for the common controls work too. */
+function rule(t) {
+  let m; t = t.trim().replace(/[.!?,\u0964]+$/, '').replace(/^(?:please|can you|could you|would you|okay|ok|now|just)[ ,]+/i, '').replace(/[ ,]+(?:please|for me|now)$/i, '');
+  t = t.replace(/half an? hour/i, '30 minutes').replace(new RegExp('\\b(' + Object.keys(NUM).sort((a, b) => b.length - a.length).join('|') + ')(?= (?:an? )?(?:min|sec|hour|hr|part|chapter|talk|x\\b|times))', 'gi'), w => NUM[w.toLowerCase()]).replace(/one and a half|one point five/i, '1.5').replace(/\btwo x\b|\bdouble\b/i, '2');
+  const secs = (n, u) => +n * (/^h/i.test(u) ? 3600 : /^m/i.test(u) ? 60 : 1);
+  if (/^(pause|stop|shut up|quiet|wait|be quiet)(?: (?:it|the )?(?:book|audiobook|playing|reading|audio))?$/i.test(t) || /^(रुको|रोको|बंद करो|रुक जाओ|पॉज)/.test(t)) return { do: 'pause' };
+  if (/^(resume|continue|play|go on|keep going|carry on|unpause)(?: (?:it|the )?(?:book|audiobook|playing|reading))?$/i.test(t) || /^(चलाओ|चालू करो|जारी रखो|आगे पढ़ो)$/.test(t)) return { do: 'resume' };
+  if (/\bsleep\b|turn off|stop (?:in|after)/i.test(t) && (m = t.match(/(\d+)\s*(min|hour|hr)?/i))) return { do: 'sleep', n: +m[1] * (/^h/i.test(m[2]) ? 60 : 1) };
+  if (/what (?:did|was|has)\b.*\b(?:say|said)|repeat (?:that|what|this)|say that again|क्या कहा/i.test(t)) return { do: 'said' };
+  if (/^(?:what(?:'s| is)|which)\b.*\b(?:playing|book is this|am i listening)/i.test(t)) return { do: 'what' };
+  if ((m = t.match(/^(?:open |show |ask |search |look )*(?:on |in )?google(?: search)?(?: for| about)? ?(.*)$/i)) || (m = t.match(/^(?:search|look up|look for|find)(?: for)? (.+?) (?:on|in|with|using) (?:google|the (?:web|internet))$/i)) || (m = t.match(/^look up (.+)$/i))) return { do: 'google', q: THIS.test(m[1].trim()) || !m[1].trim() ? '' : m[1].trim() };
+  if (/\b(?:related|cross.?ref\w*|similar|connect\w*|match\w*)\b/i.test(t) && /\b(?:scriptur\w*|shlok\w*|verses?|gita|upanishad\w*|vedas?|vedant\w*|this|that|it)\b/i.test(t) || /^(?:which|what|find|show|any|tell me|give me)\b.*\b(?:scriptures?|verses?|shlok\w*)\b.*\b(?:about|say|on)\b/i.test(t) || /what (?:do|does) (?:the )?(?:scriptures?|gita|geeta|upanishads?|vedas?) say/i.test(t) || /(संबंधित|मिलते).*(श्लोक|शास्त्र)/.test(t)) { m = t.match(/\b(?:about|on|to|with|for)\s+(.+)$/i); const q = m?.[1].trim() || ''; return { do: 'related', q: THIS.test(q) || /^(?:this|that|it)\b/i.test(q) ? '' : q }; }
+  if (!/^(?:play|read|find|search|get|download)\b/i.test(t) && /speed|faster|slower|slow down|तेज|धीरे/i.test(t)) { m = t.match(/(\d(?:\.\d+)?)/); return m ? { do: 'speed', n: +m[1] } : { do: 'speed', by: /slow|down|धीरे|reduce|less/i.test(t) ? -1 : /normal/i.test(t) ? 0 : 1 }; }
+  if (!/^(?:play|read|open|find|search|listen|get)\b/i.test(t) && /\bvolume\b|louder|quieter|softer/i.test(t)) { m = t.match(/(\d+)/) || t.match(/\b(ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half|full|max(?:imum)?)\b/i); const v = m && (+m[1] || { half: 50, full: 100, max: 100, maximum: 100 }[m[1].toLowerCase()] || NUM[m[1].toLowerCase()]); return { do: 'volume', n: m ? v / 100 : null, by: /down|quiet|soft|lower|less/i.test(t) ? -.2 : .2 }; }
+  if (m = t.match(/^(?:go |skip |jump |move |rewind |fast )*(back|backward|forward|ahead|rewind|skip)?(?: by)? ?(\d+(?:\.\d+)?) ?(sec|min|hour|hr)\w*(?: (back|backward|forward|ahead))?$/i)) return { do: 'skip', n: secs(m[2], m[3]) * (/back|rewind/i.test(t) ? -1 : 1) };
+  if (/^(?:go |skip |jump )*(?:back|rewind)(?: a (?:bit|little))?$|^पीछे/i.test(t)) return { do: 'skip', n: -30 }; if (/^(?:skip|(?:go |skip |jump )*(?:forward|ahead)(?: a (?:bit|little))?)$/i.test(t)) return { do: 'skip', n: 30 };
+  if (/^(?:play |go to |skip to |the )*next(?: (?:part|chapter|talk|one|episode))?$|^अगला/i.test(t)) return { do: 'part', by: 1 }; if (/^(?:play |go to |go back to |the )*(?:previous|last)(?: (?:part|chapter|talk|one|episode))?$|^पिछला/i.test(t)) return { do: 'part', by: -1 };
+  if (m = t.match(/^(?:play |go to |open |skip to )?(?:part|chapter|talk|episode) (\d+)$/i)) return { do: 'part', n: +m[1] };
+  if (/youtube|यूट्यूब/i.test(t)) { m = t.replace(/\b(?:on|in|from|at)?\s*you ?tube\b/i, ' ').replace(/^\s*(?:(?:please|search|find|look|go|check|get|download|play|and|me|up|for|an?|the audiobook|audiobook|some)\s+)*(?:(?:audiobook|book|video)s?\s+)?(?:(?:for|of|about|called|named)\s+)?/i, '').replace(/\s+/g, ' ').trim(); if (m) return { do: 'hunt', q: m, where: 'youtube' }; }
+  if (m = t.match(/^(?:make|create|generate|turn|convert|voice)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:audio ?book|audio|voice)?\s*(?:of|from|for|out of)?\s*(.+?)(?:\s+(?:in)?to (?:an? )?audio ?(?:book)?)?$/i)) return { do: 'voice', q: subject(m[1]) };
+  if (/^(?:save|download|keep) (?:this|it)(?: (?:part|talk|book|offline))*$/i.test(t)) return { do: 'save' };
+  if ((m = t.match(/^(?:open|go to|show)(?: me)?(?: the| my)? (.+)$/i)) && m[1].split(' ').length < 4) { const p = PLACES.find(p => p[0].test(m[1])); if (p && !/\d/.test(m[1])) return { do: 'goto', v: p[1], name: p[2] }; }
+  if (m = t.match(/\b(?:gita|geeta)(?: chapter)? (\d+)(?:[ ,.:]+(?:verse |shlok\w* )?)(\d+)$/i)) return { do: 'verse', id: `bg-${m[1]}-${m[2]}`, name: `Bhagavad Gita ${m[1]}.${m[2]}` };
+  if (m = t.match(/^(?:find|search(?: online)?(?: for)?|download|get|look for)\s+(?:me\s+)?(?:for\s+)?(.+?)(?:\s+(?:online|on the internet))?$/i)) return { do: 'find', q: subject(m[1].replace(/^(?:(?:the|an?|some)\s+)?(?:audio ?book|e-?book|book)\s+(?!of |about |on |by )/i, '')), kind: /\be-?book/i.test(m[1]) ? 'text' : /audio/i.test(m[1]) ? 'audio' : '' };
+  if (m = t.match(/^(?:play|read|open|continue|resume|listen to|start|put on)\s+(?:me\s+)?(.+?)(?:\s+(online|from (?:the internet|osho world|librivox)))?$/i) || t.match(/^(.+?)\s*(?:चलाओ|सुनाओ|बजाओ)$/)) return { do: 'play', q: m[1], online: !!m[2] }; return null;
+}
+const RATES = () => [...$('rate').options].map(x => +x.value);
+const byOsho = q => { const l = oshoFind(q); if (!l.length) return null; const hindi = l.filter(b => b.lang === oLang); return (hindi.length ? hindi : l).sort((a, b) => a.title.length - b.title.length)[0]; };
+/** Runs a command. Answers {text, go: play afterwards, keep: false when the book should stay paused, more: listen again}. */
+async function act(c, o) {
+  const note = o.note, hits = o.hits; hits.textContent = '';
+  const play = async (b, i, extra = '') => { await openBook(b, i, undefined, !o.talk); if (!cur?.ready) return { text: $('tx').textContent || 'That could not be opened.' }; return { text: `${extra}Playing ${split(b)[0]}${b.online ? ', from ' + b.online : ''}.`, go: o.talk }; };
+  const open1 = () => { if (!cur?.ready) throw Error('Nothing is open. Tell me what to play.'); };
+  switch (c.do) {
+    case 'pause': stop(); tick(); return { text: 'Paused.', keep: false };
+    case 'resume': { if (cur?.ready) { if (!o.talk && !playing()) toggle(); return { text: '', go: o.talk }; } const b = books.concat(extraBooks).filter(b => prog[b.key]).sort((a, b) => prog[b.key].at - prog[a.key].at)[0]; return b ? play(b) : { text: 'Nothing to continue yet.' }; }
+    case 'sleep': { const n = Math.max(1, Math.min(600, c.n | 0)); clearTimeout(slT); slT = setTimeout(() => { stop(); tick(); }, n * 60000); return { text: `Okay, I will stop in ${n} minute${n > 1 ? 's' : ''}.` }; }
+    case 'speed': { const now = +$('rate').value, all = RATES().sort((a, b) => a - b), v = c.n ? all.reduce((a, x) => Math.abs(x - c.n) < Math.abs(a - c.n) ? x : a) : c.by === 0 ? 1 : all[Math.max(0, Math.min(all.length - 1, all.indexOf(now) + (c.by || 1)))]; $('rate').value = v; $('rate').onchange(); return { text: `Speed ${v}.` }; }
+    case 'volume': { const v = Math.max(.05, Math.min(1, c.n ?? au.volume + c.by)); for (const a of [...AUS, Natural.out]) a.volume = v; return { text: `Volume ${Math.round(v * 100)} percent.` }; }
+    case 'skip': { open1(); if (cur.b.kind === 'text') { jump(si + (c.n > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(c.n) / 5))); return { text: '' }; } au.currentTime = Math.max(0, Math.min((au.duration || 1e9) - 1, au.currentTime + c.n)); const n = Math.abs(c.n), t = n % 60 ? `${n} seconds` : n >= 3600 ? `${n / 3600} hour` : `${n / 60} minute${n > 60 ? 's' : ''}`; return { text: `${c.n < 0 ? 'Back' : 'Forward'} ${t}.` }; }
+    case 'part': { open1(); const b = cur.b, i = c.n ? c.n - 1 : cur.i + c.by; if (i < 0 || i >= b.parts.length) return { text: b.parts.length < 2 ? 'This one has only one part.' : `There are ${b.parts.length} parts, and that is not one of them.` }; await openBook(b, i, 0, !o.talk); return { text: b.parts[i].name.split(',')[0] + '.', go: o.talk }; }
+    case 'what': { open1(); const b = cur.b; return { text: `${split(b)[0]}${b.parts.length > 1 ? ', ' + b.parts[cur.i].name.split(',')[0] : ''}${b.kind === 'audio' ? `, ${Math.round((au.duration - au.currentTime) / 60)} minutes left` : ''}.` }; }
+    case 'said': { note('Listening to that part again...'); const t = await justSaid(); return { text: t }; }
+    case 'save': { open1(); if (!cur.b.online) return { text: 'This book is already in your library.' }; await keep(cur.b, cur.b.id ? null : cur.i); return { text: 'Saving it for offline listening.' }; }
+    case 'goto': $('player').hidden = true; go(c.v); return { text: `Here ${/^(?:your|the scriptures|free books)/.test(c.name) ? 'are' : 'is'} ${c.name}.` };
+    case 'verse': { if (!await Shl.has(c.id)) { go('shlok'); if (!await Shl.gita(...c.id.match(/\d+/g).map(Number))) return { text: `${c.name} is not on this device yet. Open Shlokas, then Get more.` }; } await openVerse(c.id); return { text: `${c.name}.`, keep: false }; }
+    case 'google': {
+      const q = c.q || await justSaid(), url = 'https://www.google.com/search?q=' + encodeURIComponent((c.q ? '' : '"') + q.split(/\s+/).slice(0, 30).join(' ') + (c.q ? '' : '"')), w = open(url, '_blank', 'noopener'), k = await wiki(q, /[\u0900-\u097F]/.test(q) ? 'hi' : 'en');
+      hits.append(el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', className: 'glink', textContent: 'Open the Google results' })), k ? el('p', { className: 'dim', textContent: 'Summary from Wikipedia: ' + k.title }) : ''); return { text: k && c.q ? k.text : `The Google results for ${c.q ? c.q : 'that phrase'} are ready. Tap the link if they did not open.` };
+    }
+    case 'related': {
+      const q = c.q || await justSaid(), l = await related(q, note); if (!l.length) return { text: 'I found no verse that truly matches that.' };
+      hits.append(...l.map(x => verseCard(x.v, x.why))); if (!c.q) hits.prepend(el('q', { textContent: q.slice(0, 260) }));
+      return { text: `The closest is ${l[0].v.scripture} ${l[0].v.ref.replace('.', ', verse ')}. ${l[0].v.translation.slice(0, 260)}${l.length > 1 ? ` I also found ${l.slice(1).map(x => x.v.scripture + ' ' + x.v.ref.replace('.', ', verse ')).join(' and ')}.` : ''}` };
+    }
+    case 'play': {
+      if (c.b) return play(c.b, undefined, c.say ? c.say + ' ' : ''); const osho = /osho|ओशो/i.test(c.q) || c.online, b = (!osho || !c.online) && best(c.q, osho ? .75 : .6), t = byOsho(c.q.replace(/ओशो/, 'osho'));
+      if (b && !(osho && t)) return play(b); if (t && (osho || norm(c.q).filter(x => !FILL.has(x)).length > 1 || !b)) return play(t); if (b) return play(b);
+      note(`"${c.q}" is not in your library. Looking online...`); const r = (await findOnline(subject(c.q))).filter(d => d.kind === 'audio' || !o.talk); paintFound(r, hits);
+      const a = r.find(d => d.kind === 'audio'); if (a) { note('Found it. Starting...'); $('tk').hidden || 0; await streamBook1(a, o); return { text: `Playing ${a.title}, a free LibriVox recording.`, go: o.talk }; } return { text: `I found no free recording of ${c.q}.${r.length ? ' These ebooks may fit.' : ''}` };
+    }
+    case 'hunt': { const l = await hunt(c.q, c.where || '', c.kind || '', note); return offer(l, o); }
+    case 'voice': { const b = THIS.test(c.q) || /^(?:this|it)\b/i.test(c.q) ? cur?.b : books.find(b => b.kind === 'text' && b === bestOf(c.q, books.filter(x => x.kind === 'text'))); if (!b) return act({ do: 'hunt', q: c.q, kind: 'text' }, o); if (b.kind !== 'text') return { text: 'That is already an audiobook.' }; asking = { yes: async () => { asking = null; const j = await voiceBook(b); return { text: `It is in line${Lap.info ? ' on the laptop, and you can follow it under Create' : ' on this device, and you can follow it on the main page'}. The audiobook will be about ${j.hours < 1 ? Math.max(1, Math.round(j.hours * 60)) + ' minutes' : j.hours.toFixed(1) + ' hours'} long. ${Lap.info ? 'Keep the laptop on.' : 'Keep this page open.'}` }; }, no: () => { asking = null; return { text: 'Okay, leaving it.' }; } }; return { text: `Shall I make ${split(b)[0]} into an audiobook?`, more: true }; }
+    case 'find': { if (o.talk) { const mine = best(c.q); if (mine && !c.kind) { asking = { yes: () => { asking = null; return play(mine); }, no: () => { asking = null; return act({ do: 'hunt', q: c.q, kind: c.kind }, o); } }; return { text: `You already have ${split(mine)[0]}. Shall I play it?`, more: true }; } return act({ do: 'hunt', q: c.q, kind: c.kind }, o); } c.q = subject(c.q); note(`Searching free books for "${c.q}"...`); if (!o.talk) draw(); const mine = o.talk ? books.filter(b => best(c.q) === b) : [], os = o.talk ? oshoFind(c.q).slice(0, 4) : [], r = await findOnline(c.q).catch(e => { if (mine.length || os.length) return []; throw e; }); paintFound(r, hits); if (mine.length + os.length) hits.prepend(shelf('Ready to play', [...mine, ...os], false, true));
+      const n = r.length + mine.length + os.length; return { text: !n ? `No free books found for "${c.q}". Try fewer words, or just the author's name.` : o.talk ? `I found ${n}. ${mine[0] ? 'You already have ' + split(mine[0])[0] : 'The first is ' + (os[0]?.title || r[0].title)}.` : '' }; }
+    default: return { text: c.say || 'I did not understand that. Try "play Cosmos" or "find Sherlock Holmes".' };
+  }
+}
+async function streamBook1(d, o) { await streamBook(d); if (o.talk) { stop(); tick(); } }
+/** Understands one request, typed or spoken, and carries it out. */
+/** Small mishearings of the listener on this device, put right before a command is read. */
+function mend(t) {
+  t = t.replace(/\b(?:osha|ocho|oshow|oh ?show|oso|asho|osh oh)\b/gi, 'Osho').replace(/\b(?:geetha|gitah|keeta|guitar) (?=darshan)/gi, 'Geeta ').replace(/\b(?:sloka|shlok|shloker|schloker|schloka|shlocker|slowka|sholka)s?\b/gi, 'shlokas').replace(/\bu ?tube\b/gi, 'YouTube');
+  if (t.trim().split(/\s+/).length <= 4) t = t.replace(/^\W*(?:paws|pons|pores|pours|pose|pas|paus|pawse|cause)\b/i, 'pause').replace(/^\W*(?:resumed|rezoom|the zoom)\b/i, 'resume').replace(/^\W*(?:plate|played|clay|pray)\b/i, 'play').replace(/^\W*(?:speed app|speeder|speed of)\b/i, 'speed up').replace(/^\W*(?:slowed|slow) (?:town|done)\b/i, 'slow down');
+  return t;
+}
+async function command(t, o) {
+  if (o.talk) t = mend(t);
+  if (asking && o.talk) { const a = asking; if (QUIT.test(t.trim())) { asking = null; o.hits.textContent = ''; return { text: 'Okay.' }; } if (YES.test(t.trim())) return a.yes(); if (NO.test(t.trim())) return a.no(); asking = null; }
+  const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs; if (r && !(r.do === 'play' && !best(r.q) && !byOsho(r.q) && !r.online && await AI.ready() && r.q.split(' ').length > 6)) return act(r, o);
+  if (!r && !o.talk && t.split(/\s+/).length < 5 && !/\?$/.test(t)) { draw(); return act({ do: 'find', q: t }, o); } // plain title or author: library above, free books below
+  if (o.talk ? !await AI.ready() : !await AI.ensure(o.note)) { if (o.talk) { const b = best(t, .75) || byOsho(t); if (b) return act({ do: 'play', b }, o); if (navigator.onLine && /^(?:who|what|when|where|why|how|tell me about|क्या|कौन)\b/i.test(t)) return act({ do: 'google', q: t.replace(/^(?:who|what) (?:is|was|are|were) |^tell me about |\?$/gi, '') }, o); return { text: 'I know commands like play, pause, faster, find, Google and related scriptures. For open questions, set up the offline AI in my settings, or connect the laptop.' }; } return act({ do: 'find', q: r?.q || t }, o); }
+  o.note('Thinking...');
+  const near = books.map(b => ({ b, s: norm(t).filter(w => norm(b.title + ' ' + b.shelf).includes(w)).length })).sort((a, b) => b.s - a.s).slice(0, PC ? 150 : 45).map(x => x.b);
+  // The small AI on a phone picks "play" far too easily, so it only chooses a book when the request is about one; anything else gets a plain answer.
+  const bookish = /\b(?:play|listen|hear|read|start|put on|open|books?|audiobooks?|ebooks?|story|stories|novels?|recommend|suggest|library|recordings?|lectures?|talks? (?:by|on|about))\b|सुन|चला|बजा|पढ़|किताब|कहानी/i.test(t) || !!best(t, .75);
+  if (!PC && !bookish) { const a = (await AI.ask([{ role: 'system', content: 'You are a warm, witty friend who knows philosophy. Answer in one to three short spoken sentences. No lists, no symbols. If you are not sure, say so.' }, { role: 'user', content: t }], { max: 130 })).replace(/[*_#`]+/g, '').replace(/\s+/g, ' ').trim(), end = Math.max(...['.', '!', '?', '।'].map(x => a.lastIndexOf(x))); return { text: end > 20 ? a.slice(0, end + 1) : a }; }
+  let j; try { j = await AI.json([{ role: 'system', content: `You control an audiobook player${o.talk ? ' and talk with its listener. You are a witty, cheeky, warm friend; be brief and stay truthful' : ''}. Reply only with JSON: {"do":"play"|"find"|"google"|"related"|"answer","n":number,"q":"search words","say":"one or two short sentences"}.\n"play": pick the one book from the list that fits the request and give its number n.\n"find": the user wants a book that is not in the list; put title or author words in q.\n"google": the user wants current or factual information you are not sure about; put the search in q.\n"related": the user wants verses or scriptures about a subject; put the subject in q.\n"answer": anything else; answer in say.\nNever invent a book number.${cur ? '\nNow open: ' + cur.b.title : ''}\nBooks:\n${near.map((b, i) => `${i + 1}. ${b.title} (${b.shelf})`).join('\n')}` }, { role: 'user', content: t }], 220); } catch (e) { const b = best(t, .75) || byOsho(t); if (b) return act({ do: 'play', b }, o); if (o.talk && /^(?:who|what|when|where|why|how|tell me|क्या|कौन)/i.test(t)) return act({ do: 'google', q: t.replace(/^(?:who|what) (?:is|was|are|were) |^tell me about |\?$/gi, '') }, o); throw e; }
+  const b = near[Math.round(j.n) - 1]; if (j.do === 'play' && b) return act({ do: 'play', b, say: j.say }, o); if ((j.do === 'find' || j.do === 'play') && (j.q || r?.q)) return act({ do: 'find', q: j.q || r.q }, o); if (['google', 'related'].includes(j.do) && j.q) return act({ do: j.do, q: j.q }, o); return act({ do: 'answer', say: j.say }, o);
+}
+$('ask').onsubmit = async e => {
+  e.preventDefault(); const t = $('askQ').value.trim(), out = $('askOut'); if (!t) return; out.textContent = '';
+  try { const r = await command(t, { talk: false, hits: $('askHits'), note: x => out.textContent = x }); out.textContent = r.text || ''; } catch (x) { out.textContent = x.message; }
+};
+
+/* ---------- where a verse appears in the library ---------- */
+async function verseSearch(v) {
+  const box = $('refs'); box.hidden = false; box.textContent = ''; $('player').hidden = true; const list = el('div'), state = el('p', { className: 'dim', textContent: 'Checking your books...' });
+  box.append(el('div', { className: 'row sp' }, el('h2', { textContent: `${v.scripture} ${v.ref} in your library` }), el('button', { textContent: 'Close', onclick: () => box.hidden = true })), el('p', {}, el('a', { href: 'vedanta.html#verse=' + encodeURIComponent(v.id), textContent: 'Back to the verse' })), state, list); scrollTo(0, 0);
+  const row = (title, why, quote, go) => list.append(el('button', { className: 'book', onclick: go }, el('b', { textContent: title }), el('span', { className: 'dim', textContent: why }), quote ? el('q', { textContent: quote }) : ''));
+  for (const f of Refs.books(v, books.map(brief))) row(f.title, f.why, '', () => openBook(books.find(b => b.key === f.key), f.part ?? 0));
+  const found = []; let n = 0, unread = 0; const all = books.flatMap(b => b.parts.map((p, i) => ({ b, p, i })));
+  for (const { b, p, i } of all) {
+    state.textContent = `Reading ${++n} of ${all.length}...`; if (box.hidden) return; const k = p.subs && SUB.find(x => p.subs[x]); if (b.kind === 'audio' && !k) { unread++; continue; }
+    try { const ss = b.kind === 'audio' ? parseSubs(await (await p.subs[k].get()).text(), k) : toSegs(p.f.ext === 'epub' ? await epubText(await p.f.get()) : await (await p.f.get()).text()), r = Refs.passage(v, ss, Refs.about(v, b.title + ' ' + p.name)); if (r) found.push({ b, i, r, t: b.kind === 'audio' ? ss[r.i].s : r.i, q: ss.slice(r.i, r.i + 3).map(s => s.t).join(' ').slice(0, 180) }); } catch { }
+  }
+  found.sort((a, b) => b.r.score - a.r.score).slice(0, 20).forEach(f => row(f.b.title + (f.b.parts.length > 1 ? ', ' + f.b.parts[f.i].name : ''), f.r.why + (f.b.kind === 'audio' ? ', at ' + fmt(f.t) : ''), f.q, () => openBook(f.b, f.i, f.t)));
+  state.textContent = (found.length ? `${found.length} exact passage${found.length > 1 ? 's' : ''} found.` : 'No exact passage found in books that have text.') + (unread ? ` ${unread} recordings have no subtitles, so their words could not be checked.` : '');
+}
+
+/* ---------- start ---------- */
+async function route() {
+  const m = location.hash.match(/^#(open|ref|link)=(.+)/); if (!m) return; history.replaceState(null, '', location.pathname);
+  try { if (m[1] === 'link') return pair(m[2]); const j = JSON.parse(decodeURIComponent(m[2])); if (m[1] === 'ref') return await verseSearch(j); const b = books.find(b => b.key === j.k); if (b) await openBook(b, j.i); else say('Open your library folder first, then try that link again'); } catch { say('That link could not be opened'); }
+}
+addEventListener('hashchange', route);
+(async () => {
+  const k = location.protocol === 'http:' && location.hash.match(/^#k=(.+)/); // opened straight from the laptop
+  if (k) { await fetch('api/login', { method: 'POST', headers: { 'X-Key': k[1], 'X-Player': '1', 'Content-Type': 'application/json' }, body: '{}' }).catch(() => { }); history.replaceState(null, '', location.pathname); }
+  PC = await (k ? fetch('api/hello').then(r => r.ok ? r.json() : null, () => null) : PCINFO) || false;
+  $('lapPhone').hidden = !!PC; $('lapPc').hidden = !PC || PC.remote; $('lapBox').hidden = !!(PC && PC.remote);
+  if (PC) { $('bFolder').hidden = true; $('tScan').hidden = !PC.ocr; watch(); if (!PC.remote) Lap.call('api/link').then(paintLink).catch(() => { }); }
+  else { try { dirs = await idb('kv', 'readonly', s => s.get('dirs')) || []; const old = !dirs.length && await idb('kv', 'readonly', s => s.get('dir')); if (old) dirs = [old]; } catch { } if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { }); paintLap(); }
+  ytSetup(); try { await refresh(); } catch (e) { say('Could not load the library: ' + e.message); }
+  await route(); if (!PC && Lap.cfg) (load('pending', []).length ? sync() : Lap.connect());
+})();
+
+// Ask the browser not to clear saved books when the phone runs low on space.
+if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
+
+if (location.protocol === 'file:') { const s = $('start'); setTimeout(() => { s.hidden = false; s.prepend(el('div', {}, el('h2', { textContent: 'Open this with "Open Player (PC)"' }), el('p', { textContent: 'You opened the page as a plain file. Natural voices, downloads and your laptop library only work when you double-click "Open Player (PC)" in the Audiobooks (small) folder.' }))); }, 800); }
