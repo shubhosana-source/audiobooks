@@ -32,7 +32,7 @@ const Shelve = (() => {
       await sectionsReady; const own = await ownFiles(), wait = [...load('pending', []).map(p => p.name), ...Local.jobs.map(j => j.name)].filter(Boolean), live = cur?.b?.key, sets = new Map();
       for (const f of own) { const p = f.path.split('/'), base = f.path.replace(/\.[^.\/]+$/, ''), key = p.length > 2 ? p.slice(0, -1).join('/') : base; (sets.get(key) || sets.set(key, []).get(key)).push(f.path); }
       for (const [key, paths] of sets) {
-        const name = key.split('/').at(-1); if (wait.some(w => key.includes(w) || w.includes(name)) || Local.jobs.some(j => (j.paths || [j.path]).some(x => x && paths.includes(x))) || live && (live === key || paths.includes(live))) continue;
+        const name = key.split('/').at(-1); if (Auto.waiting(paths)) continue; if (wait.some(w => key.includes(w) || w.includes(name)) || Local.jobs.some(j => (j.paths || [j.path]).some(x => x && paths.includes(x))) || live && (live === key || paths.includes(live))) continue;
         const words = paths.every(p => SUB.includes(p.split('.').pop().toLowerCase())); if (words && !books.some(b => !b.own && b.parts.some(p => paths.some(x => x.replace(/\.[^.\/]+$/, '') === p.f.base)))) continue;
         const to = paths.map(p => dest(p, key.split('/')[1])), done = [], blobs = await Promise.all(paths.map(p => idb('files', 'readonly', s => s.get(p)))); let ok = blobs.every(Boolean);
         // a different book with this name is there already: the whole new book, sound and words together, gets a number

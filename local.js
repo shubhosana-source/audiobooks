@@ -206,19 +206,21 @@ const Live = (() => {
 
 /* ---------- every new book completes itself: ebooks get audio, recordings get their words ---------- */
 const Auto = (() => {
-  const isOn = () => load('auto', true), MADE = /^(?:Narrated ebooks|Translated ebooks|Repaired|Words of recordings)\/| - read aloud\/| - translated\.txt$/; let seen = null, busy = false, again = false;
+  const isOn = () => load('auto', true), MADE = /^(?:Narrated ebooks|Translated ebooks|Repaired|Words of recordings)\/| - read aloud\/| - translated\.txt$/; let seen = null, busy = false, again = false, hold = new Set();
+  /** True while a new file has not been looked at yet, or its audiobook is just being started; it must stay where it is until then. */
+  const waiting = paths => paths.some(p => hold.has(p) || !SUB.includes(p.split('.').pop().toLowerCase()) && !seen?.has(p));
   const dur = f => new Promise(ok => { const a = new Audio(), u = URL.createObjectURL(f), end = v => { URL.revokeObjectURL(u); ok(v); }; a.preload = 'metadata'; a.onloadedmetadata = () => end(a.duration); a.onerror = () => end(0); a.src = u; });
   /** Looks for books added since last time. Books that were already here are left alone. */
   async function check() {
     if (PC) return; if (busy) { again = true; return; } busy = true;
     try {
       const own = books.flatMap(b => b.parts.map(p => p.f)).filter(f => f.own).map(f => f.path); if (!seen) { const old = load('autoSeen', null); seen = new Set(old || own); if (!old) store('autoSeen', own); }
-      const fresh = own.filter(p => !seen.has(p)); if (!fresh.length) return; for (const p of fresh) seen.add(p); store('autoSeen', own); if (!isOn()) return;
+      const fresh = own.filter(p => !seen.has(p)); if (!fresh.length) return; hold = new Set(fresh); for (const p of fresh) seen.add(p); store('autoSeen', own); if (!isOn()) return;
       for (const b of books) {
         const ps = b.parts.filter(p => fresh.includes(p.f.path) && !MADE.test(p.f.path)); if (!ps.length) continue;
         try { if (b.kind === 'text') await text(b); else await Local.listenAll(b, ps); } catch (e) { say(split(b)[0] + ': ' + e.message); }
       }
-    } finally { busy = false; if (again) { again = false; setTimeout(check); } }
+    } finally { hold = new Set(); busy = false; if (again) { again = false; setTimeout(check); } }
   }
   /** An ebook becomes an audiobook with read-along: by the laptop when it is connected, otherwise by this device. */
   async function text(b) { const n = clean(clean(b.title).slice(0, 80)); if (Local.jobs.some(j => j.name === n) || load('pending', []).some(p => p.name === n) || narrated(b.title)) return; await voiceBook(b); say(`${split(b)[0]} is being made into an audiobook`); }
@@ -228,7 +230,7 @@ const Auto = (() => {
     for (const b of books) { const mine = b.parts.filter(p => fs.includes(p.f.path)); if (!mine.length) continue; try { if (b.kind === 'text') { if (!narrated(b.title)) await voiceBook(b); } else { const no = mine.filter(p => !p.subs); if (no.length && PC.voice.length && !/[\u0900-\u097F]|hindi/i.test(b.title)) await Lap.call('api/subtitles', { body: { title: b.title, paths: no.map(p => p.f.path) } }); } } catch (e) { say(e.message); } } watch();
   }
   setTimeout(() => { const l = el('label', { className: 'row', style: 'margin:0;gap:12px;flex-wrap:nowrap' }, el('input', { type: 'checkbox', checked: isOn(), onchange: e => store('auto', e.target.checked) }), el('span', { textContent: 'Complete every new book by itself: ebooks get audio, recordings get their words' })); $('add').prepend(el('div', { className: 'box' }, l)); l.style.margin = 0; });
-  return { check, laptopDone, dur, get on() { return isOn(); } };
+  return { check, laptopDone, dur, waiting, get on() { return isOn(); } };
 })();
 
 /** Saves the words of a recording as an ebook. */
