@@ -390,7 +390,11 @@ async function verseSearch(v) {
 /* ---------- Samsung's browser: listening, folders and the offline AI are made for Chrome ---------- */
 if (/SamsungBrowser/i.test(navigator.userAgent) && !load('stayHere', 0)) {
   const box = el('div', { className: 'box' }, el('h2', { textContent: 'Open this in Chrome' }), el('p', { textContent: 'You are using the Samsung browser. Talking to the assistant and choosing your book folder work properly in Chrome.' }),
-    el('div', { className: 'row' }, el('a', { className: 'glink', href: `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end`, textContent: 'Open in Chrome' }), el('button', { type: 'button', textContent: 'Stay here', onclick: () => { store('stayHere', 1); box.remove(); } })));
+    el('div', { className: 'row' }, el('a', { className: 'glink', href: `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end`, textContent: 'Open in Chrome', onclick: e => {
+      // The laptop link goes along after the #, which stays on this device and is never sent to the website.
+      const c = Lap.cfg, code = c ? 'link=' + btoa(JSON.stringify({ a: c.a, k: c.k })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '';
+      e.currentTarget.href = `intent://${location.host}${location.pathname}${code && '#' + code}#Intent;scheme=https;package=com.android.chrome;end`;
+    } }), el('button', { type: 'button', textContent: 'Stay here', onclick: () => { store('stayHere', 1); box.remove(); } })));
   $('tabs').after(box);
 }
 
