@@ -122,7 +122,7 @@ body.sh #top,body.sh #lib,body.sh #ask,body.sh #askHits,body.sh #start,body.sh #
     <input id="tTitle" placeholder="Title" aria-label="Title"><br><br>
     <textarea id="tBody" placeholder="Paste text here" aria-label="Book text"></textarea>
     <div class="row" style="margin-top:8px"><button class="pri" id="tSave">Save as ebook</button><button id="tScan" hidden>Read page photos</button></div>
-    <input type="file" id="fText" accept=".txt,.epub,text/plain,application/epub+zip" multiple hidden>
+    <input type="file" id="fText" accept=".txt,.epub,.pdf,text/plain,application/epub+zip,application/pdf" multiple hidden>
     <input type="file" id="fScan" accept="image/*" multiple hidden></div>
     <div class="box" id="lapBox"><h2>Laptop and phone</h2>
     <p class="dim" id="lapState"></p>
@@ -178,7 +178,7 @@ const $=id=>document.getElementById(id);
 // The second player is for streams from other websites: browsers silence those when sound effects are applied.
 const AUS=[$('au'),new Audio()];let au=AUS[0],extraBooks=[];
 const AUD={opus:'audio/ogg; codecs=opus',ogg:'audio/ogg',mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',flac:'audio/flac'};
-const SUB=['vtt','srt','lrc'], TXT=['txt','epub'];
+const SUB=['vtt','srt','lrc'], TXT=['txt','epub','pdf'];
 let PC=false, books=[], cur=null, dirs=[];
 function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
 let msgT;function say(t){$('msg').textContent=t;$('msg').hidden=false;clearTimeout(msgT);msgT=setTimeout(()=>$('msg').hidden=true,5000)}
@@ -322,6 +322,18 @@ async function unzip(blob){
     z[name]=async()=>{const st=o+30+v.getUint16(o+26,true)+v.getUint16(o+28,true),d=b.subarray(st,st+cs);return m===0?td.decode(d):new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()};p+=46+nl+xl+cl}
   return z;
 }
+/* The words of a PDF. Page numbers and repeated headings are left out so they are not read aloud. */
+async function pdfText(blob){
+  const V='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';let L;try{L=await import(V+'pdf.min.mjs')}catch{throw Error('Reading a PDF needs internet the first time')}
+  if(!L.GlobalWorkerOptions.workerPort){const w=await(await fetch(V+'pdf.worker.min.mjs')).blob();L.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([w],{type:'text/javascript'}))}
+  const doc=await L.getDocument({data:new Uint8Array(await blob.arrayBuffer()),isEvalSupported:false}).promise,pages=[],edge={};
+  for(let n=1;n<=doc.numPages;n++){const pg=await doc.getPage(n),c=await pg.getTextContent();let lines=[''],y=null,h=0;for(const i of c.items){if(!('str'in i))continue;const at=i.transform[5];if(y!==null&&Math.abs(at-y)>2&&lines[lines.length-1].trim()){if(Math.abs(at-y)>(h||10)*1.9)lines.push('');lines.push('')}lines[lines.length-1]+=i.str;y=at;h=i.height||h;if(i.hasEOL)lines.push('')}
+    pg.cleanup();pages.push(lines.map(x=>x.replace(/\s+/g,' ').trim()))}
+  const key=x=>x.replace(/\d+/g,'#').toLowerCase();for(const p of pages){const w=p.filter(Boolean);for(const x of new Set([w[0],w[w.length-1]]))if(x)edge[key(x)]=(edge[key(x)]||0)+1}
+  const out=pages.map(p=>{const w=p.filter(Boolean),f=w[0],l=w[w.length-1];return p.filter(x=>!(x&&(x===f||x===l)&&(/^[\divxlc\s.\-–]+$/i.test(x)||edge[key(x)]>3&&edge[key(x)]>pages.length*.2))).join('\n')}).join('\n').replace(/(\p{Ll})-\n(\p{Ll})/gu,'$1$2').replace(/([^\n])\n(?=[^\n])/g,'$1 ').replace(/\n{2,}/g,'\n\n').trim();
+  try{await doc.destroy()}catch{}
+  if(out.replace(/\s/g,'').length<Math.min(200,pages.length*20))throw Error('This PDF holds only pictures of pages, not words. Use the scan option with photos of the pages.');return out}
+const fileText=(f,ext)=>ext==='epub'?epubText(f):ext==='pdf'?pdfText(f):f.text();
 async function epubText(blob){
   const z=await unzip(blob),X=t=>new DOMParser().parseFromString(t,'application/xml'),all=(d,n)=>[...d.getElementsByTagNameNS('*',n)];
   if(!z['META-INF/container.xml'])throw Error('Not a valid EPUB file');
@@ -362,7 +374,7 @@ async function openBook(b,i,t,autoplay){
       if(k){const x=parseSubs(await(await part.subs[k].get()).text(),k);if(my!==opening)return;segs=x}
       if(!segs.length){const kept=b.online&&OshoSave.has(part.f.url);$('tx').append(el('div',{className:'none'},cover(b),b.online?el('p',{textContent:kept?'Saved on this device.':'Playing from '+b.online+'.'}):'',b.online&&!kept?btn('Save for offline',e=>{e.target.disabled=true;keep(b,b.id?null:i)}):''));await Live.offer(b,i)}
     }else{
-      const f=await part.f.get();const x=part.f.ext==='epub'?await epubText(f):await f.text();if(my!==opening)return;segs=toSegs(x);cur.ready=true;si=Math.min(t|0,segs.length-1);show(si,-1,true);
+      const f=await part.f.get();const x=await fileText(f,part.f.ext);if(my!==opening)return;segs=toSegs(x);cur.ready=true;si=Math.min(t|0,segs.length-1);show(si,-1,true);
       if(autoplay)speak();
     }
   }catch(e){if(my===opening){$('tx').textContent='';$('tx').append(el('p',{textContent:e.message||'This book could not be opened'}))}}
@@ -444,7 +456,7 @@ const clean=t=>t.replace(/[\\\/:*?"<>|\x00-\x1f]/g,' ').replace(/\s+/g,' ').repl
 async function addText(title,body){title=clean(title);if(PC)await post('text',JSON.stringify({title,text:body}));else{let p='My reading/'+title+'.txt',n=2;while(await idb('files','readonly',s=>s.getKey(p)))p=`My reading/${title} (${n++}).txt`;await idb('files','readwrite',s=>s.put(new Blob([body],{type:'text/plain'}),p));navigator.storage?.persist?.()}await refresh()}
 $('tSave').onclick=async()=>{const b=$('tBody').value.trim();if(!b){say('Paste some text first');return}try{await addText($('tTitle').value||b.slice(0,40),b);$('tBody').value=$('tTitle').value='';say('Saved in My reading')}catch(e){say(e.message)}};
 $('tFile').onclick=()=>$('fText').click();
-$('fText').onchange=async e=>{const fs=[...e.target.files];e.target.value='';for(const f of fs)try{const x=/\.epub$/i.test(f.name)?await epubText(f):await f.text();await addText(f.name.replace(/\.[^.]+$/,''),x);say('Added '+f.name)}catch(x){say(f.name+': '+x.message)}};
+$('fText').onchange=async e=>{const fs=[...e.target.files];e.target.value='';for(const f of fs)try{if(/\.pdf$/i.test(f.name))say('Reading the PDF...');const x=await fileText(f,(f.name.match(/\.(\w+)$/)||[])[1]?.toLowerCase());await addText(f.name.replace(/\.[^.]+$/,''),x);say('Added '+f.name)}catch(x){say(f.name+': '+x.message)}};
 $('tScan').onclick=()=>$('fScan').click();
 $('fScan').onchange=async e=>{const fs=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));e.target.value='';let n=0;for(const f of fs){say(`Reading page ${++n} of ${fs.length}`);try{const r=await post('ocr',f,'application/octet-stream');$('tBody').value+=($('tBody').value?'\n\n':'')+r.text}catch(x){say(f.name+': '+x.message);return}}say('Check the text, then save it')};
 function ytSetup(){const mine=!!(PC||Lap.cfg);document.querySelector('#yw option[value=youtube]').hidden=!mine;$('ytHelp').textContent=(mine?'Works with YouTube videos and playlists, most other video and podcast sites, direct audio files, ebook files and web articles. The laptop downloads the sound, shrinks it and adds read-along when captions exist.':'Works with direct links to audio files, ebook files and web articles.')+(PC||!mine?'':' Links you add here go to your laptop, then come back to this device when they are ready.')+' Use it for things that are free to download.';if(!PC){$('yt').value=load('yt','');$('yt').oninput=()=>store('yt',$('yt').value)}}

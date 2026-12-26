@@ -1798,7 +1798,7 @@
               if (shlokas.some(s => s.id === id && (s.fix === 2 || HAND.has(id)))) { totalDone++; continue; }
               promises.push((async () => {
                 try {
-                  const r = await fetch(`https://vedicscriptures.github.io/slok/${ch}/${v}`);
+                  const r = await fetch(`https://vedicscriptures.github.io/slok/${ch}/${v}/`);
                   const data = r.ok ? await r.json() : null;
                   totalDone++;
                   if (!data) return;
@@ -3761,7 +3761,7 @@
       }
       if (statusEl) statusEl.textContent = `Fetching Bhagavad Gita ${ch}.${v}...`;
       try {
-        const res = await fetch(`https://vedicscriptures.github.io/slok/${ch}/${v}`);
+        const res = await fetch(`https://vedicscriptures.github.io/slok/${ch}/${v}/`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const newShloka = gitaEntry(ch, v, data);

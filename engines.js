@@ -56,6 +56,9 @@ const Natural = (() => {
   const HINDI = [['hf_alpha', 'Asha, warm female'], ['hf_beta', 'Bela, bright female'], ['hm_omega', 'Om, deep male'], ['hm_psi', 'Prem, calm male']];
   const KEY = 'natural-2', syn = window.speechSynthesis, out = new Audio(), DEVA = /[\u0900-\u097F]/;
   let task = null, loading = null, n = 0, voice = null, queue = [], run = 0, busy = false, no = false, near = false, note = () => {}, drop = null;
+  // Seconds of speech made per second of work, measured on this device. Under 1 the listener would wait between sentences.
+  let speed = (() => { try { const x = JSON.parse(localStorage.getItem('voiceSpeed')); return x && Date.now() - x.at < 3 * 864e5 ? x.v : 0; } catch { return 0; } })();
+  const pace = v => { speed = v; localStorage.setItem('voiceSpeed', JSON.stringify({ v, at: Date.now() })); }, slow = () => !near && speed > 0 && speed < 1.2;
   const wait = new Map(), made = new Map(), saved = () => localStorage.getItem(KEY) === '1';
   const post = m => new Promise((ok, bad) => { const id = ++n; wait.set(id, [ok, bad]); task.postMessage({ ...m, id }); });
   async function load(tell) {
@@ -64,7 +67,7 @@ const Natural = (() => {
       try {
         if (location.protocol === 'file:') throw Error('Voices cannot run when this page is opened as a file. Start it with "Open Player (PC)".');
         task = new Worker('voice-task.js', { type: 'module' });
-        task.onmessage = e => { const m = e.data; if (m.progress != null) return saved() || near || note(`Preparing voice: ${Math.round(m.progress * 100)}%`); const w = wait.get(m.id); wait.delete(m.id); if (w) m.error ? w[1](Error(m.error)) : w[0](m); };
+        task.onmessage = e => { const m = e.data; if (m.progress != null) return saved() || near || note(`Preparing voice: ${Math.round(m.progress * 100)}%`); if (m.ms && m.dur > 1 && !near) pace(speed ? speed * .6 + m.dur / m.ms * 400 : m.dur / m.ms * 1000); const w = wait.get(m.id); wait.delete(m.id); if (w) m.error ? w[1](Error(m.error)) : w[0](m); };
         const dead = new Promise((_, bad) => task.onerror = () => bad(Error('The natural voice needs internet the first time')));
         near = !!(await PCINFO); if (!near) note(saved() ? 'Starting the voice...' : 'Preparing voice'); await navigator.storage?.persist?.(); await Promise.race([post({ load: true, laptop: !!(await PCINFO)?.say }), dead]);
         if (!saved() && !near) note('Voice ready'); localStorage.setItem(KEY, '1');
@@ -84,13 +87,13 @@ const Natural = (() => {
     const deva = DEVA.test(u.text), L = deva && !/^(mr|ne)/i.test(u.lang) ? 'hi' : two(u.lang), all = syn?.getVoices() || [];
     const can = deva || L === 'en', id = u.natural || voice, device = !!syn && (all.some(x => two(x.lang) === L) || !all.length && !can);
     if (u.voice && two(u.voice.lang) !== L) u.voice = all.find(x => two(x.lang) === L) || null; if (deva) u.lang = u.voice?.lang || (L === 'hi' ? 'hi-IN' : u.lang);
-    return { natural: can && !(no && device) && (id || !device) ? fit(id || 'af_heart', deva) : null, device, L };
+    return { natural: can && !((no || slow()) && device) && (id || !device) ? fit(id || 'af_heart', deva) : null, device, L };
   }
-  async function byNatural(u, v, my) {
+  async function byNatural(u, v, my, spare) {
     if (!loading && !saved() && !await PCINFO && !confirm('Get the natural voices? They download about 95 MB once, then work offline, in English and Hindi.')) { no = true; throw Error('The natural voice is not downloaded'); }
     await load(); if (my !== run) return;
     const job = make(u.text, v), nx = queue[0], np = nx && plan(nx).natural; if (np) make(nx.text, np).catch(() => {});
-    const a = await job; if (my !== run) return;
+    let late; const a = await (spare && !near ? Promise.race([job, new Promise((_, bad) => late = setTimeout(() => { pace(.5); bad(Error('The natural voice is too slow on this device')); }, 4000))]) : job).finally(() => clearTimeout(late)); if (my !== run) return;
     const url = URL.createObjectURL(a.blob); out.src = url; out.playbackRate = u.rate || 1;
     const ws = [...u.text.matchAll(/\S+/g)]; let w = -1;
     const tick = setInterval(() => { const at = (out.currentTime / a.dur) * u.text.length; let k = w; while (k + 1 < ws.length && ws[k + 1].index <= at) k++; if (k !== w) { w = k; u.onboundary?.({ charIndex: ws[k].index }); } }, 60);
@@ -109,8 +112,8 @@ const Natural = (() => {
       const u = queue.shift();
       try {
         const p = plan(u); if (!p.natural && !p.device) throw Error('This device has no voice for this language yet');
-        if (p.natural) try { await byNatural(u, p.natural, my); } catch (e) { if (my !== run || !p.device) throw e; note(e.message + '. Using this device\'s voice.'); await byDevice(u); }
-        else await byDevice(u);
+        if (p.natural) try { await byNatural(u, p.natural, my, p.device); } catch (e) { if (my !== run || !p.device) throw e; note(e.message + '. Using this device\'s voice.'); await byDevice(u); }
+        else try { await byDevice(u); } catch (e) { if (my !== run || !slow()) throw e; await byNatural(u, fit(u.natural || voice || 'af_heart', p.L === 'hi'), my); } // the device voice is broken: slow is better than silent
         if (my !== run) return; u.onend?.({});
       } catch (e) { if (my !== run) return; u.onerror?.({ error: e.message }); }
     }
@@ -118,6 +121,7 @@ const Natural = (() => {
   }
   return {
     VOICES, HINDI, load, out, saved, plan,
+    get speed() { return speed; }, get slow() { return slow(); },
     get loaded() { return !!loading; }, get voice() { return voice; }, set tell(f) { note = f; },
     use(v) { voice = v || null; no = false; },
     /** One sentence as raw sound, for making audiobook files. */

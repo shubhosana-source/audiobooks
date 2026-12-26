@@ -9,19 +9,19 @@ const JUNK = /summar|review|trailer|preview|explained|animated|reaction|sample|t
 /** Share of the asked words found in a title or author. */
 function cover1(q, t) { const w = norm(q).filter(x => !FILL.has(x) && !/^(youtube|full|free|online|hindi|english)$/.test(x)).map(fold), h = norm(t).map(fold); return w.length ? w.filter(x => h.some(y => y === x || x.length > 3 && y.startsWith(x))).length / w.length : 0; }
 /** Finds candidates, best first. Each says where it is from and what was checked. */
-async function hunt(q, where, kind, note) {
+async function hunt(q, where, kind, note, topic) {
   const jobs = [], lap = await Lap.connect();
   if (where !== 'youtube') {
     note('Searching LibriVox, Internet Archive, Project Gutenberg and Osho World...');
-    jobs.push(findOnline(q).then(l => l.map(d => ({ from: d.kind === 'audio' ? 'LibriVox' : 'Project Gutenberg', kind: d.kind, title: String(d.title), by: [d.creator].flat().filter(Boolean)[0] || '', d, link: 'https://archive.org/details/' + d.identifier }))));
+    jobs.push(findOnline(q, topic).then(l => l.map(d => ({ topics: topic ? [d.subject].flat().filter(Boolean).join(' ').slice(0, 400) : '', from: d.kind === 'audio' ? 'LibriVox' : d.scan ? 'Internet Archive' : 'Project Gutenberg', kind: d.kind, title: String(d.title), by: [d.creator].flat().filter(Boolean)[0] || '', d, link: 'https://archive.org/details/' + d.identifier }))));
     jobs.push(Promise.resolve(oshoFind(q).slice(0, 4).map(b => ({ from: 'Osho World', kind: 'audio', title: b.title, by: 'Osho', osho: b, link: 'https://oshoworld.com/audio' }))));
     if (lap) jobs.push(Lap.call('api/search', { body: { q, site: 'gutenberg' }, wait: 9000 }).then(l => l.map(x => ({ ...x, from: 'Project Gutenberg', kind: 'text' }))));
   }
   if (lap && where !== 'free' && kind !== 'text') { if (where === 'youtube') note('Searching YouTube...'); jobs.push(Lap.call('api/search', { body: { q: /audio ?book|osho|speech|talk|discourse|प्रवचन/i.test(q) ? q : q + ' full audiobook', site: 'youtube' }, wait: 90000 }).then(l => l.map(x => ({ ...x, from: 'YouTube', kind: 'audio' })))); }
   if (!jobs.length) throw Error('Searching YouTube needs the laptop. I can still look on the free book sites: say "find me the book" and the title.');
   const got = await Promise.allSettled(jobs); if (got.every(x => x.status === 'rejected')) throw got[0].reason;
-  const seen = new Set(), rank = x => { let s = cover1(q, x.title + ' ' + (x.by || '')) * 2 - Math.min(.6, Math.max(0, norm(tidy(x.title)).length - norm(q).length) * .07); if (kind && x.kind !== kind) s -= .8; if (x.from === 'YouTube') { s += x.secs > 3600 ? .3 : x.secs > 1200 ? .15 : x.secs > 600 ? -.05 : -.5; if (JUNK.test(x.title) && !JUNK.test(q)) s -= .9; if (x.sure) s += .1; } else s += .3; if (x.kind === 'audio') s += .15; return s; };
-  return got.flatMap(x => x.value || []).filter(x => !seen.has(x.link + x.title) && seen.add(x.link + x.title)).map(x => ({ ...x, match: cover1(q, x.title + ' ' + (x.by || '')), s: rank(x) })).filter(x => x.match >= .5).sort((a, b) => b.s - a.s).slice(0, 12);
+  const seen = new Set(), bare = t => norm(tidy(t).split(/[:;(]/)[0]).filter(w => !FILL.has(w)).join(' '), rank = x => { let s = (bare(x.title) === bare(q) ? .9 : 0) + (x.d?.scan ? -.35 : 0) + cover1(q, x.title + ' ' + (x.by || '')) * 2 - Math.min(.6, Math.max(0, norm(tidy(x.title)).length - norm(q).length) * .07); if (kind && x.kind !== kind) s -= .8; if (x.from === 'YouTube') { s += x.secs > 3600 ? .3 : x.secs > 1200 ? .15 : x.secs > 600 ? -.05 : -.5; if (JUNK.test(x.title) && !JUNK.test(q)) s -= .9; if (x.sure) s += .1; } else s += .3; if (x.kind === 'audio') s += .15; return s; };
+  return got.flatMap(x => x.value || []).filter(x => !seen.has(x.link + x.title) && seen.add(x.link + x.title)).map(x => ({ ...x, match: cover1(q, x.title + ' ' + (x.by || '') + ' ' + (x.topics || '')), s: rank(x) })).filter(x => x.match >= .5).sort((a, b) => b.s - a.s).slice(0, 12);
 }
 /** Opens the find itself and reports what is really there. */
 async function checkFind(x) {
@@ -33,12 +33,20 @@ async function checkFind(x) {
   return x;
 }
 const askLine = x => `I found ${tidy(x.title)}${x.by && !norm(x.title).join(' ').includes(norm(x.by).join(' ')) ? (x.from === 'YouTube' ? ', from the channel ' : ', by ') + x.by.split(',')[0].trim() : ''}, on ${x.from}. ${x.kind === 'text' ? 'It is an ebook, so I would download it and have it read into an audiobook.' : x.n && !x.secs ? `It has ${x.n} talks.` : `It is ${spokenTime(x.secs)}.`} Is this the right one?`;
+/** Looks everywhere that was asked for, says how much there is, and starts with the best. */
+async function huntAll(c, o) {
+  const lap = await Lap.connect(), yt = c.where === 'youtube' || c.vid, link = () => el('p', {}, el('a', { href: 'https://www.youtube.com/results?search_query=' + encodeURIComponent(c.q + (c.vid ? '' : ' full audiobook')), target: '_blank', rel: 'noopener', className: 'glink', textContent: 'Open the YouTube results' }));
+  if (yt && !lap) { let l = []; try { l = await hunt(c.q, 'free', c.kind || '', o.note, c.topic); } catch { } const why = 'Turning a YouTube video into an audiobook needs your laptop on the same Wi-Fi. '; if (!l.length) { o.hits.replaceChildren(link()); return { text: why + 'You can open the YouTube results here.' }; } const r = await offer(l, o, 0, why + 'On the free sites, '); o.hits.append(link()); return { ...r, text: r.text.replace('On the free sites, I found', 'On the free sites I found') }; }
+  const l = await hunt(c.q, c.where || '', c.kind || '', o.note, c.topic); if (!c.all || l.length < 2) return offer(l, o);
+  const n = (t, k) => { const m = l.filter(k).length; return m ? `${m} ${t}${m > 1 ? 's' : ''}` : ''; }, sum = [n('ebook', x => x.kind === 'text'), n('audiobook', x => x.kind === 'audio' && x.from !== 'YouTube'), n('YouTube recording', x => x.from === 'YouTube')].filter(Boolean).join(', '); return offer(l, o, 0, `There are ${l.length} matches: ${sum}. First, `);
+}
 /** Goes through the finds one by one until the listener says yes. */
-async function offer(list, o, i = 0) {
+async function offer(list, o, i = 0, lead = '') {
   for (; i < list.length; i++) {
     const x = list[i]; o.note(`Checking "${tidy(x.title)}"...`); try { await checkFind(x); } catch { continue; }
     const at = i, next = () => { o.hits.textContent = ''; return offer(list, o, at + 1); };
-    asking = { yes: () => accept(x, o), no: next }; o.hits.replaceChildren(findCard(x, () => Talk.run('yes', true), () => Talk.run('next', true))); return { text: askLine(x), more: true };
+    asking = { yes: () => accept(x, o), no: next }; o.hits.replaceChildren(findCard(x, () => Talk.run('yes', true), () => Talk.run('next', true))); const rest = list.map((y, k) => [y, k]).filter(([, k]) => k !== at); if (rest.length) o.hits.append(el('p', { className: 'dim', textContent: `Also found (${rest.length}). Tap one to check it:` }), ...rest.map(([y, k]) => el('button', { type: 'button', className: 'other', style: 'display:block;width:100%;text-align:left;margin:.35rem 0', textContent: `${tidy(y.title)}${y.by ? ' · ' + y.by.split(',')[0] : ''} · ${y.kind === 'text' ? 'Ebook' : y.from === 'YouTube' ? 'Video' : 'Audiobook'}, ${y.from}${y.secs ? ', ' + hours(y.secs) : ''}`, onclick: async () => { const r = await offer(list, o, k); $('tkSay').textContent = r.text; } })));
+    return { text: lead + askLine(x), more: true };
   }
   asking = null; return { text: i ? 'I have no other good matches. Try the exact title with the author.' : 'I found nothing that truly matches. Try the exact title with the author.' };
 }

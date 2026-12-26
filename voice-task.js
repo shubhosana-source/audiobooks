@@ -63,7 +63,7 @@ async function run(m) {
       }
       await keepVoices(); await sounds('नमस्ते'); return postMessage({ id: m.id, ok: true });
     }
-    const hi = /^h/.test(m.voice), clips = [];
+    const began = performance.now(), hi = /^h/.test(m.voice), clips = [];
     for (const t of pieces(m.text, hi ? 170 : 260)) {
       if (!/[\p{L}\p{N}]/u.test(t)) continue;
       let a;
@@ -73,7 +73,7 @@ async function run(m) {
     }
     const all = new Float32Array(clips.reduce((n, c) => n + c.length, 0) || RATE / 5); let at = 0; for (const c of clips) { all.set(c, at); at += c.length; }
     if (!all.every(Number.isFinite)) throw Error('the voice made a broken sound');
-    postMessage({ id: m.id, blob: wav(all), dur: all.length / RATE });
+    postMessage({ id: m.id, blob: wav(all), dur: all.length / RATE, ms: performance.now() - began });
   } catch (x) { postMessage({ id: m.id, error: String(x?.message || x) }); }
 }
 function wav(f) {
