@@ -1,6 +1,6 @@
 'use strict';
 /* Laptop link, free book search, assistant, sound controls and verse search. Loaded after index.html's own script. */
-const SITE = ''; // web address of the published player, used in the phone pairing code
+const SITE = 'https://shubhosana-source.github.io/audiobooks/'; // web address of the published player, used in the phone pairing code
 
 /* ---------- laptop link (same Wi-Fi or USB tethering) ---------- */
 const Lap = {

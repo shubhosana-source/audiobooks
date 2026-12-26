@@ -18,7 +18,7 @@ h1{font:600 30px/1.1 var(--serif);margin:0;letter-spacing:-.015em}h2{font:600 19
 button,input,select,textarea{font:inherit;color:inherit}
 button{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:22px;background:var(--panel);cursor:pointer;font-weight:500}
 button:active{transform:translateY(1px)}button:disabled{opacity:.55;cursor:default}
-button.pri{background:var(--act);color:var(--onact);border-color:var(--act)}
+button.pri:not(#_){background:var(--act);color:var(--onact);border-color:var(--act)}
 button.ic{min-width:44px;padding:0;display:inline-grid;place-items:center;border:0;background:none}
 svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block;pointer-events:none}svg .f{fill:currentColor;stroke:none}
 :is(button,input,select,textarea,summary,a):focus-visible{outline:3px solid var(--mark);outline-offset:2px}

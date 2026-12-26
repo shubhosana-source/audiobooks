@@ -33,9 +33,15 @@ const Talk = (() => {
       if (!this.buf) { this.pre.push(k); if (this.pre.length > 50) this.pre.shift(); this.hot = loud ? this.hot + 1 : Math.max(0, this.hot - 1); if (this.hot > 10) { this.buf = this.pre; this.pre = []; this.still = 0; this.hot = 0; this.port.postMessage('start'); } }
       else { this.buf.push(k); this.still = loud ? 0 : this.still + 1; if (this.still > 90 || this.buf.length > 1500) { const n = this.buf.reduce((a, x) => a + x.length, 0), o = new Int16Array(n); let p = 0; for (const x of this.buf) for (const y of x) o[p++] = Math.max(-1, Math.min(1, y)) * 32767; this.buf = null; this.port.postMessage(o.buffer, [o.buffer]); } }
       return true; } });`;
+  /** Why the microphone was refused. Android will not ask at all while another app floats over the page. */
+  async function micNote() {
+    const p = await navigator.permissions?.query({ name: 'microphone' }).catch(() => null);
+    return p?.state === 'denied' ? 'The microphone is turned off for this page. Tap the icon beside the web address, open Permissions, allow Microphone, then try again.'
+      : 'The microphone is not allowed yet. If your screen says "This site can\'t ask for your permission", close floating bubbles and screen sharing such as Smart Connect, tap the microphone and choose Allow. You only do this once.';
+  }
   async function openMic(stream) {
     if (mic) return; const test = !!stream; if (!stream && !navigator.mediaDevices?.getUserMedia) throw Error('The microphone only works on the laptop page or on the secure (https) version of this player.');
-    stream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).catch(e => { throw Error(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this page, then try again.' : 'No microphone was found.'); });
+    stream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).catch(async e => { throw Error(e.name === 'NotAllowedError' ? await micNote() : 'No microphone was found, or another app is using it.'); });
     const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORK], { type: 'text/javascript' }))); await c.resume();
     const n = new AudioWorkletNode(c, 'cut'), s = c.createMediaStreamSource(stream); s.connect(n); n.connect(new GainNode(c, { gain: 0 })).connect(c.destination);
     n.port.onmessage = e => { if (e.data === 'start') { if (mode === 'ask') { clearTimeout(cmdT); state('Listening...'); } return; } utter(e.data); };
@@ -56,7 +62,7 @@ const Talk = (() => {
     const R = window.SpeechRecognition || window.webkitSpeechRecognition; if (!R) throw Error('This browser cannot listen by itself. Connect the laptop, or type below.');
     if (rec) return; const r = rec = new R(); r.lang = set.lang === 'hi' ? 'hi-IN' : 'en-IN'; r.continuous = false; r.interimResults = false; let bad = 0;
     r.onresult = e => { bad = 0; const t = e.results[e.results.length - 1][0].transcript; if (!busy && (mode === 'ask' || set.wake)) heard(t); };
-    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { keepSet({ wake: false }); reply('The microphone is blocked. Allow it for this page, then try again.'); rec = null; } else if (e.error === 'network') { reply('Listening without the laptop needs internet.'); bad = 9; } else if (e.error !== 'no-speech' && e.error !== 'aborted') bad++; };
+    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { keepSet({ wake: false }); micNote().then(reply); rec = null; } else if (e.error === 'network') { reply('Listening without the laptop needs internet.'); bad = 9; } else if (e.error !== 'no-speech' && e.error !== 'aborted') bad++; };
     r.onend = () => { if (rec !== r) return; if (!busy && !document.hidden && bad < 4 && (set.wake || mode === 'ask')) setTimeout(() => { if (rec === r && !busy) try { r.start(); } catch { } }, 250); else if (!busy) rec = null; };
     r.start();
   }
@@ -78,7 +84,7 @@ const Talk = (() => {
     };
     r.onerror = e => {
       if (rec !== r || done) return; if (e.error === 'audio-capture' && !again) { rec = null; setTimeout(() => mode === 'ask' && !busy && hearOnce(true), 500); return; }
-      if (/^(?:not-allowed|audio-capture)$/.test(e.error)) { rec = null; log({ heard: '', note: e.error }); reply('The microphone is blocked or used by another app. Allow it for this page, then try again.'); rest(); }
+      if (/^(?:not-allowed|audio-capture)$/.test(e.error)) { rec = null; log({ heard: '', note: e.error }); micNote().then(t => reply(e.error === 'audio-capture' ? 'Another app is using the microphone. Close it, then try again.' : t)); rest(); }
       else if (/^(?:network|service-not-allowed|language-not-supported)$/.test(e.error)) { rec = null; slow = true; log({ heard: '', note: e.error }); if (!Ear.offline(set.lang)) { reply('Listening needs internet, or the quick offline listening in my settings.'); rest(); } else ears().then(() => { reply('Please say that again.'); listen(); }, x => { reply(x.message); rest(); }); }
     };
     r.onend = () => { if (done) return; if (best.length) return use(); if (rec !== r) return; rec = null; if (mode === 'ask' && !busy) { log({ heard: '', note: 'heard nothing' }); reply('I did not hear anything. Tap the microphone and try again.'); rest(); } };
