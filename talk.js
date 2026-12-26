@@ -45,8 +45,8 @@ const Talk = (() => {
   function openMic(stream) { return opening ??= openMic1(stream).finally(() => opening = null); }
   async function openMic1(stream) {
     if (mic) return; const test = !!stream; if (!stream && !navigator.mediaDevices?.getUserMedia) throw Error('The microphone only works on the laptop page or on the secure (https) version of this player.');
-    // Any of these three effects puts Android into its phone-call mode, and that turns the volume of a book down and up.
-    stream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } }).catch(async e => { throw Error(e.name === 'NotAllowedError' ? await micNote() : 'No microphone was found, or another app is using it.'); });
+    // Echo cancelling puts Android into its phone-call mode, which turns a book down and up. The other two help in a room, and the microphone rests while a book plays.
+    stream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: !set.during, autoGainControl: !set.during, channelCount: 1 } }).catch(async e => { throw Error(e.name === 'NotAllowedError' ? await micNote() : 'No microphone was found, or another app is using it.'); });
     if (!test && rec) { stream.getTracks().forEach(t => t.stop()); return; } // the microphone button was tapped meanwhile
     const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORK], { type: 'text/javascript' }))); await c.resume();
     const n = new AudioWorkletNode(c, 'cut'), s = c.createMediaStreamSource(stream); s.connect(n); n.connect(new GainNode(c, { gain: 0 })).connect(c.destination);
