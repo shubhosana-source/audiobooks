@@ -43,7 +43,7 @@ $('lapOn').onclick = async () => { try { const j = await Lap.call('api/link'); p
 $('lapBooks').onclick = async () => {
   if (!await Lap.need()) return; const box = $('lapList'); box.textContent = 'Loading...';
   try {
-    const { files } = await Lap.call('api/books'), have = new Set((await ownFiles()).map(f => f.path)); box.textContent = '';
+    const { files } = await Lap.call('api/books'), have = new Set([...(await ownFiles()).map(f => f.path), ...books.flatMap(b => b.parts.flatMap(p => [p.f.path, ...Object.values(p.subs || {}).map(s => s.path)]))]); box.textContent = '';
     for (const b of group(files.map(p => ({ path: p })))) { const fs = b.parts.flatMap(p => [...Object.values(p.subs || {}), p.f]).map(f => f.path), all = fs.every(p => have.has(p));
       box.append(el('div', { className: 'row sp hit' }, el('span', { textContent: b.title }), el('button', { textContent: all ? 'Saved' : 'Save', disabled: all, onclick: async e => { const t = e.target; t.disabled = true; try { let n = 0; for (const p of fs) { if (!have.has(p)) await grab(p); t.textContent = `${++n} of ${fs.length}`; } t.textContent = 'Saved'; refresh(); } catch (x) { t.textContent = 'Try again'; t.disabled = false; say(x.message); } } }))); }
     if (!box.childNodes.length) box.textContent = 'The laptop library is empty.';
@@ -77,21 +77,21 @@ async function narrateBook(b) {
   const paint = () => { const c = sel.value, tr = c !== from, can = voice.includes(c), len = secs < 5400 ? Math.max(1, Math.round(secs / 60)) + ' minutes' : (secs / 3600).toFixed(1) + ' hours';
     $('mkGo').disabled = !can && !tr; $('mkInfo').textContent = (can ? `Laptop voice, about ${len}, ${parts.length} part${parts.length > 1 ? 's' : ''}.` : tr ? `Voice Studio cannot speak ${langs[c]} yet. The translation is saved as an ebook that this device's own voice reads.` : `Voice Studio cannot speak ${langs[c]} yet. Press Play to hear this device's own voice.`) + (tr ? ' The translation is made by AI and can contain mistakes.' : '') + ' Keep the laptop on.'; };
   sel.onchange = paint; paint(); d.showModal();
-  $('mkGo').onclick = async () => { d.close(); const lang = sel.value; try { const r = await Lap.call('api/narrate', { body: { title: b.title, parts: $('mkTry').checked ? parts.slice(0, 1) : parts, lang, translate: lang !== from } }); if (!PC) store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: $('mkTry').checked ? 1 : parts.length, text: !r.audio }]); say('The laptop has started. Progress is shown ' + (PC ? 'under Create.' : 'on the main page.')); PC ? watch() : sync(); } catch (e) { say(e.message); } };
+  $('mkGo').onclick = async () => { d.close(); const lang = sel.value; try { const r = await Lap.call('api/narrate', { body: { title: b.title, parts: $('mkTry').checked ? parts.slice(0, 1) : parts, lang, translate: lang !== from } }); if (!PC) store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: $('mkTry').checked ? 1 : parts.length, text: !r.audio, base: r.base }]); say('The laptop has started. Progress is shown ' + (PC ? 'under Create.' : 'on the main page.')); PC ? watch() : sync(); } catch (e) { say(e.message); } };
 }
 let syT; async function sync() {
   clearTimeout(syT); const todo = load('pending', []); $('making').textContent = ''; if (PC || !todo.length) return;
   let next = 10000;
   if (!await Lap.connect()) { $('making').append(el('p', { textContent: `Waiting for the laptop: ${todo.map(p => p.name).join(', ')}. Connect to the same Wi-Fi or by USB tethering.` })); next = 30000; }
   else try {
-    const { files } = await Lap.call('api/books'), jobs = await Lap.call('api/jobs'), own = new Set((await ownFiles()).map(f => f.path)); let got = false;
+    const { files } = await Lap.call('api/books'), jobs = await Lap.call('api/jobs'), own = new Set([...(await ownFiles()).map(f => f.path), ...books.flatMap(b => b.parts.map(p => p.f.path))]); let got = false;
     for (const p of todo) {
       if (p.ref) { // links and talks: the job itself lists the files it made
         const job = jobs.find(j => j.ref === p.ref), fs = job?.files || []; for (const f of fs.filter(f => !own.has(f))) { await grab(f); own.add(f); got = true; }
         const end = job?.done && !/^failed/.test(job.state); if (end && after[p.ref]) { const f = after[p.ref]; delete after[p.ref]; store('pending', load('pending', []).filter(x => x.ref !== p.ref)); f(job); continue; } if (end) { store('pending', load('pending', []).filter(x => x.ref !== p.ref)); say(job.name + ' is ready offline'); continue; }
         $('making').append(el('div', { className: 'row sp hit' }, el('span', { textContent: `${job?.name || p.name}: ${job ? job.state : 'the laptop was restarted. Add it again to continue.'}` }), el('button', { textContent: !job || job.done ? 'Dismiss' : 'Stop', onclick: async () => { if (job && !job.done) await Lap.call('api/stop', { body: { id: job.id } }).catch(() => { }); store('pending', load('pending', []).filter(x => x.ref !== p.ref)); sync(); } }))); continue;
       }
-      const pre = p.text ? `Translated ebooks/${p.name}.` : `Narrated ebooks/${p.name}/`, ext = p.text ? '.txt' : '.opus', mine = files.filter(f => f.startsWith(pre)), job = jobs.filter(j => j.name === p.name).at(-1);
+      const pre = p.base ? p.base + (p.text ? '.' : '/') : p.text ? `Translated ebooks/${p.name}.` : `Narrated ebooks/${p.name}/`, ext = p.text ? '.txt' : '.opus', mine = files.filter(f => f.startsWith(pre)), job = jobs.filter(j => j.name === p.name).at(-1);
       if (!p.text || job?.done) for (const f of mine.filter(f => f.endsWith(ext) && !own.has(f))) { const v = f.replace(/opus$/, 'vtt'); if (!p.text && mine.includes(v)) await grab(v); await grab(f); own.add(f); got = true; }
       const n = [...own].filter(f => f.startsWith(pre) && f.endsWith(ext)).length;
       if (n >= p.n) { store('pending', load('pending', []).filter(x => x.name !== p.name)); say(p.name + ' is ready offline'); }
@@ -123,7 +123,7 @@ const PRESET = { Off: [0, 0, 0, 0, 0], 'Clear voice': [2, -3, 5, 1, 5], 'Old rec
 let ctx = null, nodes = null, snd = load('sound', PRESET.Off);
 function chain() {
   if (ctx) return; ctx = new AudioContext(); const f = (type, frequency, Q = .8) => new BiquadFilterNode(ctx, { type, frequency, Q });
-  nodes = { cut: f('highpass', 60), bass: f('lowshelf', 180), voice: f('peaking', 2800, .9), treble: f('highshelf', 6000), even: new DynamicsCompressorNode(ctx, { attack: .01, release: .25, knee: 12 }), gain: new GainNode(ctx), lim: new DynamicsCompressorNode(ctx, { threshold: 0, ratio: 1, attack: .001, release: .12, knee: 0 }), soft: new WaveShaperNode(ctx) };
+  nodes = { cut: f('highpass', 60), bass: f('lowshelf', 180), voice: f('peaking', 2800, .9), treble: f('highshelf', 6000), even: new DynamicsCompressorNode(ctx, { attack: .02, release: 1, knee: 24 }), gain: new GainNode(ctx), lim: new DynamicsCompressorNode(ctx, { threshold: 0, ratio: 1, attack: .001, release: .12, knee: 0 }), soft: new WaveShaperNode(ctx) };
   Object.values(nodes).reduce((a, b) => (a.connect(b), b)).connect(ctx.destination);
   for (const e of [AUS[0], Natural.out]) ctx.createMediaElementSource(e).connect(nodes.cut);
 }
@@ -139,7 +139,7 @@ function tune() {
 function paintSound() {
   const box = $('snd'); box.textContent = ''; const s = el('select', { ariaLabel: 'Sound preset' }); for (const k of [...Object.keys(PRESET), 'My own']) s.append(el('option', { textContent: k }));
   s.value = Object.keys(PRESET).find(k => PRESET[k].every((x, i) => x === snd[i])) || 'My own'; s.onchange = () => { if (PRESET[s.value]) { snd = [...PRESET[s.value]]; store('sound', snd); tune(); paintSound(); } };
-  box.append(el('label', {}, 'Preset', s)); BANDS.forEach(([, n, lo, hi], i) => { const r = el('input', { type: 'range', min: lo, max: hi, step: 1, value: snd[i] }); r.oninput = () => { snd = snd.map((x, k) => k === i ? +r.value : x); store('sound', snd); tune(); s.value = 'My own'; }; box.append(el('label', {}, n, r)); });
+  box.append(el('div', { className: 'row sp' }, el('b', { textContent: 'Adjust the sound' }), el('button', { type: 'button', textContent: 'Close', onclick: () => { box.hidden = true; $('bSound').focus({ preventScroll: true }); } })), el('label', {}, 'Preset', s)); BANDS.forEach(([, n, lo, hi], i) => { const r = el('input', { type: 'range', min: lo, max: hi, step: 1, value: snd[i] }); r.oninput = () => { snd = snd.map((x, k) => k === i ? +r.value : x); store('sound', snd); tune(); s.value = 'My own'; }; box.append(el('label', {}, n, r)); });
 }
 $('bSound').onclick = () => { $('tools').hidden = true; $('snd').hidden = !$('snd').hidden; if (!$('snd').hidden) paintSound(); };
 for (const e of [AUS[0], Natural.out]) e.addEventListener('play', tune);
@@ -349,6 +349,7 @@ function choose(text, yes, no, o) {
   o.hits.replaceChildren(el('div', { className: 'row' }, ...['Yes', 'No'].map((t, i) => el('button', { type: 'button', className: i ? '' : 'pri', textContent: t, onclick: () => { Talk.hush(); Talk.run(t, true); } })))); return { text, more: true };
 }
 async function command(t, o) {
+  const care = Dio.care(t); if (care) return care;
   if (o.talk) t = mend(t);
   if (asking && o.talk) { const a = asking; if (QUIT.test(t.trim())) { asking = null; o.hits.textContent = ''; return { text: 'Okay.' }; } if (YES.test(t.trim())) return a.yes(); if (NO.test(t.trim())) return a.no(); asking = null; }
   o.said = t; const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs;
@@ -356,14 +357,15 @@ async function command(t, o) {
   if (x && x.how >= .75) return openScripture(x, o);
   if (x && o.talk && r?.do !== 'goto' && !(r?.do === 'play' && best(r.q, .75)) && (x.how >= .65 || /^(?:open|show|go|take)/.test(x.verb))) return x.verb === 'play' && x.how < .75 ? act(r, o) : choose(`Did you mean ${x.s[1]}?`, () => { store('heardAs', { ...load('heardAs', {}), [x.key]: x.s[1] }); return openScripture(x, o); }, () => r ? act(r, o) : { text: 'Okay. Please say it again.', more: true }, o); if (r && !(r.do === 'play' && !best(r.q) && !byOsho(r.q) && !r.online && await AI.ready() && r.q.split(' ').length > 6)) return act(r, o);
   if (!r && !o.talk && t.split(/\s+/).length < 5 && !/\?$/.test(t)) { draw(); return act({ do: 'find', q: t }, o); } // plain title or author: library above, free books below
+  if (o.talk && Talk.dio && Dio.self(t)) return { text: Dio.self(t), dio: true };
   if (o.talk ? !await AI.ready() : !await AI.ensure(o.note)) { if (o.talk) { const b = best(t, .75) || byOsho(t); if (b) return act({ do: 'play', b }, o); if (navigator.onLine && /^(?:who|what|when|where|why|how|tell me about|क्या|कौन)\b/i.test(t)) return act({ do: 'google', q: t.replace(/^(?:who|what) (?:is|was|are|were) |^tell me about |\?$/gi, '') }, o); return { text: 'I know commands like play, pause, faster, find, Google and related scriptures. For open questions, set up the offline AI in my settings, or connect the laptop.' }; } return act({ do: 'find', q: r?.q || t }, o); }
   o.note('Thinking...');
   const near = books.map(b => ({ b, s: norm(t).filter(w => norm(b.title + ' ' + b.shelf).includes(w)).length })).sort((a, b) => b.s - a.s).slice(0, PC ? 150 : 45).map(x => x.b);
   // The small AI on a phone picks "play" far too easily, so it only chooses a book when the request is about one; anything else gets a plain answer.
   const bookish = /\b(?:play|listen|hear|read|start|put on|open|books?|audiobooks?|ebooks?|story|stories|novels?|recommend|suggest|library|recordings?|lectures?|talks? (?:by|on|about))\b|सुन|चला|बजा|पढ़|किताब|कहानी/i.test(t) || !!best(t, .75);
-  if (!PC && !bookish) { const a = (await AI.ask([{ role: 'system', content: 'You are a warm, witty friend who knows philosophy. Answer in one to three short spoken sentences. No lists, no symbols. If you are not sure, say so.' }, { role: 'user', content: t }], { max: 130 })).replace(/[*_#`]+/g, '').replace(/\s+/g, ' ').trim(), end = Math.max(...['.', '!', '?', '।'].map(x => a.lastIndexOf(x))); return { text: end > 20 ? a.slice(0, end + 1) : a }; }
-  let j; try { j = await AI.json([{ role: 'system', content: `You control an audiobook player${o.talk ? ' and talk with its listener. You are a witty, cheeky, warm friend; be brief and stay truthful' : ''}. Reply only with JSON: {"do":"play"|"find"|"google"|"related"|"answer","n":number,"q":"search words","say":"one or two short sentences"}.\n"play": pick the one book from the list that fits the request and give its number n.\n"find": the user wants a book that is not in the list; put title or author words in q.\n"google": the user wants current or factual information you are not sure about; put the search in q.\n"related": the user wants verses or scriptures about a subject; put the subject in q.\n"answer": anything else; answer in say.\nNever invent a book number.${cur ? '\nNow open: ' + cur.b.title : ''}\nBooks:\n${near.map((b, i) => `${i + 1}. ${b.title} (${b.shelf})`).join('\n')}` }, { role: 'user', content: t }], 220); } catch (e) { const b = best(t, .75) || byOsho(t); if (b) return act({ do: 'play', b }, o); if (o.talk && /^(?:who|what|when|where|why|how|tell me|क्या|कौन)/i.test(t)) return act({ do: 'google', q: t.replace(/^(?:who|what) (?:is|was|are|were) |^tell me about |\?$/gi, '') }, o); throw e; }
-  const b = near[Math.round(j.n) - 1]; if (j.do === 'play' && b) return act({ do: 'play', b, say: j.say }, o); if ((j.do === 'find' || j.do === 'play') && (j.q || r?.q)) return act({ do: 'find', q: j.q || r.q }, o); if (['google', 'related'].includes(j.do) && j.q) return act({ do: j.do, q: j.q }, o); return act({ do: 'answer', say: j.say }, o);
+  if ((!PC && !bookish) || o.talk && Dio.hurt(t)) { const a = (await AI.ask([{ role: 'system', content: (Dio.hurt(t) ? Dio.GENTLE : Talk.dio ? Dio.WHO : 'You are a warm, witty friend who knows philosophy.') + ' Answer in one to three short spoken sentences. No lists, no symbols. If you are not sure, say so.' }, { role: 'user', content: t }], { max: 130 })).replace(/[*_#`]+/g, '').replace(/\s+/g, ' ').trim(), end = Math.max(...['.', '!', '?', '।'].map(x => a.lastIndexOf(x))); return { text: end > 20 ? a.slice(0, end + 1) : a, dio: true }; }
+  let j; try { j = await AI.json([{ role: 'system', content: `You control an audiobook player${o.talk ? ' and talk with its listener. ' + (Talk.dio ? Dio.WHO : 'You are a witty, cheeky, warm friend') + ' Be brief and stay truthful' : ''}. Reply only with JSON: {"do":"play"|"find"|"google"|"related"|"answer","n":number,"q":"search words","say":"one or two short sentences"}.\n"play": pick the one book from the list that fits the request and give its number n.\n"find": the user wants a book that is not in the list; put title or author words in q.\n"google": the user wants current or factual information you are not sure about; put the search in q.\n"related": the user wants verses or scriptures about a subject; put the subject in q.\n"answer": anything else; answer in say.\nNever invent a book number.${cur ? '\nNow open: ' + cur.b.title : ''}\nBooks:\n${near.map((b, i) => `${i + 1}. ${b.title} (${b.shelf})`).join('\n')}` }, { role: 'user', content: t }], 220); } catch (e) { const b = best(t, .75) || byOsho(t); if (b) return act({ do: 'play', b }, o); if (o.talk && /^(?:who|what|when|where|why|how|tell me|क्या|कौन)/i.test(t)) return act({ do: 'google', q: t.replace(/^(?:who|what) (?:is|was|are|were) |^tell me about |\?$/gi, '') }, o); throw e; }
+  const b = near[Math.round(j.n) - 1]; if (j.do === 'play' && b) return act({ do: 'play', b, say: j.say }, o); if ((j.do === 'find' || j.do === 'play') && (j.q || r?.q)) return act({ do: 'find', q: j.q || r.q }, o); if (['google', 'related'].includes(j.do) && j.q) return act({ do: j.do, q: j.q }, o); return { ...await act({ do: 'answer', say: j.say }, o), dio: true };
 }
 $('ask').onsubmit = async e => {
   e.preventDefault(); const t = $('askQ').value.trim(), out = $('askOut'); if (!t) return; out.textContent = '';
@@ -410,6 +412,9 @@ addEventListener('hashchange', route);
   ytSetup(); try { await refresh(); } catch (e) { say('Could not load the library: ' + e.message); }
   await route(); if (!PC && Lap.cfg) (load('pending', []).length ? sync() : Lap.connect());
 })();
+
+// Finds the linked laptop again by itself, so that its voice takes over whenever it is near.
+if (!PC) { const find = async () => { if (document.hidden || !Lap.cfg || Lap.info) return; if (await Lap.connect() && await Natural.lapWarm()) say('Your laptop is connected and does the reading voice now.'); }; setTimeout(find, 2500); setInterval(find, 60000); document.addEventListener('visibilitychange', () => setTimeout(find, 800)); }
 
 // Ask the browser not to clear saved books when the phone runs low on space.
 if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});

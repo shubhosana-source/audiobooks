@@ -60,7 +60,7 @@ function tidy(t) { const c = String(t).replace(/[\[(【][^\])】]*[\])】]/g, ' 
 /** Title, author and shelf for the library. The AI may only choose words that are really in the listing and shelves that exist. */
 async function filing(x) {
   const shelves = [...new Set(books.filter(b => b.kind === 'audio').map(b => b.shelf))].filter(s => !/^(From |LibriVox|Osho World|Narrated|Repaired|My reading|Free ebooks|Translated)/.test(s)), base = { title: tidy(x.title), folder: '' };
-  if (!shelves.length || !await AI.ready()) return base;
+  await sectionsReady; const sure = sectionOf(x.title); if (sure !== 'Other books') base.folder = sure; if (base.folder || !shelves.length || !await AI.ready()) { base.folder ||= sure; return base; }
   try { const j = await AI.json([{ role: 'system', content: `File an audiobook. Reply only with JSON: {"title":"book title only","author":"author or empty","shelf":"one of: ${shelves.join(', ')}"}. Copy title and author from the listing. Do not invent an author.` }, { role: 'user', content: `Listing: ${x.title}\nChannel: ${x.by || ''}` }], 120), has = t => t && cover1(t, x.title) >= .99;
     if (has(j.title)) base.title = clean(j.title + (has(j.author) && !cover1(j.author, j.title) ? ' by ' + j.author : '')); if (shelves.includes(j.shelf)) base.folder = j.shelf; } catch { }
   return base;
@@ -70,14 +70,14 @@ async function accept(x, o) {
   const done = (ref, voice) => { after[ref] = async j => { await refresh(); if (voice) { const b = books.find(b => b.kind === 'text' && j.files.includes(b.parts[0].f.path)); if (b) { try { await voiceBook(b); Talk.tell(`${split(b)[0]} is downloaded. The laptop will now read it into an audiobook.`); } catch (e) { Talk.tell(`${split(b)[0]} is downloaded as an ebook. ${e.message}`); } return; } } Talk.tell(`${j.name} is ready ${here}.`); }; PC ? watch() : sync(); };
   if (x.osho) { await keep(x.osho); return { text: `Saving all ${x.osho.parts.length} talks for offline.${c} You can also play it right now.` }; }
   const lap = await Lap.connect();
-  if (x.from === 'YouTube' || x.txt) { if (!lap) return { text: 'That needs the laptop. Connect it and ask me again.' + c }; o.note('Filing it...'); const f = await filing(x), r = await Lap.call('api/youtube', { body: { links: [x.txt || x.link], title: f.title, folder: x.kind === 'text' ? 'Free ebooks' : f.folder } }); follow1(r, f.title); done(r.refs[0], x.kind === 'text'); return { text: `On it. ${f.title} will appear in ${f.folder || (x.kind === 'text' ? 'your ebooks' : 'From YouTube')} when it is ready.${c}` }; }
+  if (x.from === 'YouTube' || x.txt) { if (!lap) return { text: 'That needs the laptop. Connect it and ask me again.' + c }; o.note('Filing it...'); const f = await filing(x), r = await Lap.call('api/youtube', { body: { links: [x.txt || x.link], title: f.title, folder: f.folder } }); follow1(r, f.title); done(r.refs[0], x.kind === 'text'); return { text: `On it. ${f.title} will appear in ${f.folder || 'your library'} when it is ready.${c}` }; }
   if (lap) { const r = await Lap.call('api/archive', { body: { id: x.d.identifier, kind: x.kind, title: x.title } }); follow1(r, x.title); done(r.refs[0], x.kind === 'text'); return { text: `Downloading ${tidy(x.title)}${x.kind === 'text' ? ', then the laptop will voice it' : ''}.${c}` }; }
   getBook(x.d, () => { }).then(async () => { if (x.kind !== 'text') return Talk.tell(tidy(x.title) + ' is saved on this device.'); const b = books.find(b => b.kind === 'text' && b.parts[0].f.path === `Free ebooks/${clean(String(x.d.title))}.txt`); if (!b) return; await Local.start(b); Talk.tell(`${split(b)[0]} is downloaded. This device is now making the audiobook. Keep the page open.`); }).catch(e => Talk.tell(e.message)); return { text: `Downloading ${tidy(x.title)} to this device.${x.kind === 'text' ? ' Then this device will read it into an audiobook.' : ''}${c}` };
 }
 /** Starts the laptop voice on a whole ebook, without the options window. */
 async function voiceBook(b) {
   if (!await Lap.connect()) return Local.start(b); const ss = await bookText(b), lang = langOf(b.title, ss.slice(0, 300).map(s => s.t).join(' ')); if (!ss.length) throw Error('It has no text to read.'); if (!Lap.info.voice.includes(lang)) throw Error(`Voice Studio cannot speak ${langName(lang)} yet. Press Play to hear it with the natural voice.`);
-  const parts = toParts(ss), r = await Lap.call('api/narrate', { body: { title: b.title, parts, lang } }); if (!PC) store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: parts.length, text: false }]); PC ? watch() : sync(); return { hours: ss.reduce((a, s) => a + s.t.length, 0) / 15.5 / 3600, parts: parts.length };
+  const parts = toParts(ss), r = await Lap.call('api/narrate', { body: { title: b.title, parts, lang } }); if (!PC) store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: parts.length, text: false, base: r.base }]); PC ? watch() : sync(); return { hours: ss.reduce((a, s) => a + s.t.length, 0) / 15.5 / 3600, parts: parts.length };
 }
 /** The search box under Create. */
 function setupHunt() {

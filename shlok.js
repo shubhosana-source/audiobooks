@@ -118,7 +118,7 @@ const Shl = (() => {
       await engine(); const b = await navigator.getBattery?.().catch(() => null), power = () => !b || b.charging, MAX = 700e6; let used = load('voiceBytes', 0), n = 0;
       const mine = E.shlokas.filter(s => s.scripture === v.scripture), i = Math.max(0, mine.findIndex(s => s.id === v.id)), list = [...mine.slice(i), ...mine.slice(0, i), ...E.shlokas.filter(s => s.scripture !== v.scripture)];
       for (const s of list) {
-        if (used > MAX || document.hidden || (!power() && (b.level < .3 || n >= 30 && !all))) break; // on battery only the next verses; all of them while charging
+        if (used > MAX || document.hidden || Natural.laptop && !all && s.scripture !== v.scripture || (!power() && (b.level < .3 || n >= 30 && !all))) break; // on battery only the next verses; all of them while charging
         for (const [t, l] of makeQueue(s).filter(x => !/^vw/.test(x[2] || ''))) { while (on || playing() || Talk.mode !== 'idle') await new Promise(r => setTimeout(r, 1500)); const size = await Natural.stock(voiced(t, l)); if (size === null) return; if (size) { used += size; store('voiceBytes', used); await new Promise(r => setTimeout(r, 120)); } }
         n++; made = `${n} of ${list.length} verses are ready to play at once`; const e = $('vmade'); if (e) e.textContent = made + '.';
       }

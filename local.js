@@ -80,7 +80,7 @@ const Local = (() => {
           let lines = q; if (j.dir) lines = (await Ear.translate(q, j.dir)).flatMap(t => t.match(/[^.!?\u0964]+[.!?\u0964]*\s*/g) || [t]).map(t => t.trim()).filter(Boolean);
           const src = q.join(' ').length;
           for (const t of lines) {
-            if (!j.on) throw Error('paused'); const v = Natural.plan({ text: t, lang: hi(t) ? 'hi' : 'en', natural: j.voice || 'af_heart' }).natural; if (!v) throw Error('no voice for this language on this device');
+            if (!j.on) throw Error('paused'); const v = Natural.plan({ text: t, lang: hi(t) ? 'hi' : 'en', natural: j.voice || (Natural.handheld ? hi(t) ? 'qd_hi' : 'qd_en' : 'af_heart') }).natural; if (!v) throw Error('no voice for this language on this device');
             const f = await Natural.clip(t, v), s = w.secs; await w.add(f); cues.push(`${vt(s)} --> ${vt(w.secs)}\n${t}\n`); await w.add(new Float32Array(24000 * .16));
             const k = src * t.length / (lines.join('').length || 1); done += k; fresh += k; const left = (Date.now() - t0) / fresh * (total - done) / 60000; j.state = `${Math.floor(done / total * 100)}%, ${p.name} of ${j.parts.length}` + (fresh > 600 ? `, about ${left < 90 ? Math.max(1, Math.round(left)) + ' min' : (left / 60).toFixed(1) + ' hours'} left` : '') + '. Keep this page open'; paint();
           }
@@ -117,7 +117,7 @@ const Local = (() => {
     const ss = await bookText(b); if (!ss.length) throw Error('This book has no text to read.'); const from = langOf(b.title, ss.slice(0, 300).map(s => s.t).join(' ')); to ??= from;
     if (!['en', 'hi'].includes(to) || to !== from && !['en', 'hi'].includes(from)) throw Error('This device can make audiobooks in English and Hindi. Other languages need the laptop.');
     const dir = to !== from ? from + '-' + to : ''; if (dir && !await Ear.ensure(dir)) throw Error('Translation was not set up.');
-    if (!Natural.saved() && !confirm('Get the natural voices? They download about 95 MB once, then work offline, in English and Hindi.')) throw Error('The natural voice is not downloaded.'); await Natural.load(say);
+    if (Natural.handheld) { if (!Natural.laptop && !await Natural.ready(to === 'hi')) throw Error('The reading voice is not downloaded yet. Connect to Wi-Fi and try again.'); } else if (!Natural.saved() && !confirm('Get the natural voices? They download about 95 MB once, then work offline, in English and Hindi.')) throw Error('The natural voice is not downloaded.'); if (!Natural.handheld) await Natural.load(say);
     let parts = toParts(ss, 9000); if (first) parts = parts.slice(0, 1); const name = clean(clean(b.title).slice(0, 80)) + (dir ? to === 'hi' ? ' (Hindi)' : ' (English)' : ''); await navigator.storage?.persist?.();
     jobs = jobs.filter(j => j.name !== name || j === active); if (active?.name !== name) jobs.push({ name, parts, dir, voice: Natural.voice, on: true, state: 'waiting' }); await keepJobs(); paint(); go1(); return { name, hours: ss.reduce((a, s) => a + s.t.length, 0) / 15.5 / 3600 };
   }
@@ -206,7 +206,7 @@ const Live = (() => {
 
 /* ---------- every new book completes itself: ebooks get audio, recordings get their words ---------- */
 const Auto = (() => {
-  const isOn = () => load('auto', true), MADE = /^(?:Narrated ebooks|Translated ebooks|Repaired|Words of recordings)\//; let seen = null, busy = false, again = false;
+  const isOn = () => load('auto', true), MADE = /^(?:Narrated ebooks|Translated ebooks|Repaired|Words of recordings)\/| - read aloud\/| - translated\.txt$/; let seen = null, busy = false, again = false;
   const dur = f => new Promise(ok => { const a = new Audio(), u = URL.createObjectURL(f), end = v => { URL.revokeObjectURL(u); ok(v); }; a.preload = 'metadata'; a.onloadedmetadata = () => end(a.duration); a.onerror = () => end(0); a.src = u; });
   /** Looks for books added since last time. Books that were already here are left alone. */
   async function check() {
@@ -221,11 +221,11 @@ const Auto = (() => {
     } finally { busy = false; if (again) { again = false; setTimeout(check); } }
   }
   /** An ebook becomes an audiobook with read-along: by the laptop when it is connected, otherwise by this device. */
-  async function text(b) { const n = clean(clean(b.title).slice(0, 80)); if (Local.jobs.some(j => j.name === n) || load('pending', []).some(p => p.name === n) || books.some(x => x.kind === 'audio' && x.key.startsWith('Narrated ebooks/' + n))) return; await voiceBook(b); say(`${split(b)[0]} is being made into an audiobook`); }
+  async function text(b) { const n = clean(clean(b.title).slice(0, 80)); if (Local.jobs.some(j => j.name === n) || load('pending', []).some(p => p.name === n) || narrated(b.title)) return; await voiceBook(b); say(`${split(b)[0]} is being made into an audiobook`); }
   /** The same on the laptop page, when a download finishes. */
   async function laptopDone(j) {
     if (!isOn() || !PC || /^failed/.test(j.state)) return; const fs = (j.files || []).filter(f => !MADE.test(f)); if (!fs.length) return; await refresh();
-    for (const b of books) { const mine = b.parts.filter(p => fs.includes(p.f.path)); if (!mine.length) continue; try { if (b.kind === 'text') { if (!books.some(x => x.kind === 'audio' && x.key.startsWith('Narrated ebooks/' + clean(clean(b.title).slice(0, 80))))) await voiceBook(b); } else { const no = mine.filter(p => !p.subs); if (no.length && PC.voice.length && !/[\u0900-\u097F]|hindi/i.test(b.title)) await Lap.call('api/subtitles', { body: { title: b.title, paths: no.map(p => p.f.path) } }); } } catch (e) { say(e.message); } } watch();
+    for (const b of books) { const mine = b.parts.filter(p => fs.includes(p.f.path)); if (!mine.length) continue; try { if (b.kind === 'text') { if (!narrated(b.title)) await voiceBook(b); } else { const no = mine.filter(p => !p.subs); if (no.length && PC.voice.length && !/[\u0900-\u097F]|hindi/i.test(b.title)) await Lap.call('api/subtitles', { body: { title: b.title, paths: no.map(p => p.f.path) } }); } } catch (e) { say(e.message); } } watch();
   }
   setTimeout(() => { const l = el('label', { className: 'row', style: 'margin:0;gap:12px;flex-wrap:nowrap' }, el('input', { type: 'checkbox', checked: isOn(), onchange: e => store('auto', e.target.checked) }), el('span', { textContent: 'Complete every new book by itself: ebooks get audio, recordings get their words' })); $('add').prepend(el('div', { className: 'box' }, l)); l.style.margin = 0; });
   return { check, laptopDone, dur, get on() { return isOn(); } };
