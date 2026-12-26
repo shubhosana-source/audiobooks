@@ -13,7 +13,7 @@ const Dio = (() => {
   /** Adds a short remark in his manner; the real answer always comes first and is never changed. */
   function flavour(text, r = {}, chance = .6) {
     if (!text || r.dio || r.more || /\?\s*$/.test(text) || /[\u0900-\u097F]/.test(text) || text.length > 420 || Math.random() > chance) return text;
-    const k = /microphone|internet|permission|allow|locked|settings|download it|tap /i.test(text) ? '' : /^(?:nothing|no |i found no|i could not find|not )|is not on|there are no/i.test(text) ? 'none' : /downloading|on it\.|when it is ready|is being made|making the|will appear/i.test(text) ? 'wait' : /^here (?:is|are)|^your |^i found/i.test(text) ? 'show' : text.length > 90 ? 'know' : 'done'; return k ? text.replace(/\s+$/, '') + ' ' + pick(k) : text;
+    const k = /microphone|internet|permission|allow|locked|settings|download it|tap /i.test(text) ? '' : /^this one has only one part|not one of them/i.test(text) ? '' : /^(?:nothing|no |i found no|i could not find|not )|is not on|there are no/i.test(text) ? 'none' : /downloading|on it\.|when it is ready|is being made|making the|will appear/i.test(text) ? 'wait' : /^here (?:is|are)|^your |^i found/i.test(text) ? 'show' : text.length > 90 ? 'know' : 'done'; return k ? text.replace(/\s+$/, '') + ' ' + pick(k) : text;
   }
   const HELLO = ['Speak. You are standing in my sunlight.', 'What is it? I was busy doing nothing.', 'Yes? Make it an honest question.', 'You woke me. It had better be good.'];
   /** One sentence in his voice: the deepest one there is on the laptop, this device's own man's voice otherwise, both lowered a little. */
