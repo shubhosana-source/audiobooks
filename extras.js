@@ -281,8 +281,9 @@ function named(t) {
   if (known) { const s = SCR.find(s => s[1] === known); if (s) return out(s, 1); }
   const git = /\b(?:g[ie]+th?a|g[ie]+ta|k[ie]+ta|geetha|gitah)\b/, upa = /\bu?pan[ie]*sh?[aeiou]*[dt]s?\b/, tail = git.test(key) || upa.test(key), core = key.replace(git, ' ').replace(upa, ' ').trim();
   if (!core) return git.test(key) ? out(SCR[3], 1) : upa.test(key) ? out(['upanishads', 'the Upanishads', 'Upanishads', 'upanishads_mukhya'], 1) : null;
+  const near = /^(?:h?a(?:sh?|c|z)?th?[aeiou]*[ -]?[vwb][aeiou]*[krcg]?[aeiou]*[krcg]?r?[a-z]{0,4}|ashta?v[a-z]*)$/.test(core) && /^h?a(?:s|z)/.test(core) ? 0 : /^a[vb][aeiou]*[ -]?[dt]h?[aeou]+[td]h?[aeiou]*$/.test(core) ? 1 : /^bh?ag[aeiou]*[vw][aeiou]*[dt]?h?$/.test(core) ? 3 : null; if (near != null) return out(SCR[near], .92);
   const odd = ODD[core] ?? (/^av(?:er|en|it|id|ad|at)/.test(core) ? 1 : null); if (odd != null && (tail || /^(?:open|show|go|take)/i.test(m[1]))) return out(SCR[odd], tail ? .85 : .7);
-  if (core.length > 24 || /^(?:settings?|menu|page|home)$/.test(core)) return null; const a = bySound(core); let top = null;
+  if (core.length > 24 || /^(?:settings?|menu|page|home)$/.test(core)) return null; const a = bySound(core); let top = null; if (/^(?:about|abed|above|abide|avoid|edit|audio)$/.test(core)) return null;
   for (const s of SCR) { const b = bySound(s[0]), up = !!s[4]; let how = core === s[0] ? 1 : b.length < 4 || a.length < 3 ? (b === a && (tail || !up) ? .9 : 0) : Math.max(alike(a, b), tail ? 0 : alike(a, b + (up ? 'pnst' : 'kt'))); if (tail && up !== upa.test(key)) how *= .8; if (Math.min(a.length, b.length) < 5 && !tail && a !== b) how = Math.min(how, .7); if (!top || how > top.how) top = { s, how }; }
   return top.how >= .55 ? out(top.s, top.how) : null;
 }
@@ -342,6 +343,13 @@ async function verseSearch(v) {
   }
   found.sort((a, b) => b.r.score - a.r.score).slice(0, 20).forEach(f => row(f.b.title + (f.b.parts.length > 1 ? ', ' + f.b.parts[f.i].name : ''), f.r.why + (f.b.kind === 'audio' ? ', at ' + fmt(f.t) : ''), f.q, () => openBook(f.b, f.i, f.t)));
   state.textContent = (found.length ? `${found.length} exact passage${found.length > 1 ? 's' : ''} found.` : 'No exact passage found in books that have text.') + (unread ? ` ${unread} recordings have no subtitles, so their words could not be checked.` : '');
+}
+
+/* ---------- Samsung's browser: listening, folders and the offline AI are made for Chrome ---------- */
+if (/SamsungBrowser/i.test(navigator.userAgent) && !load('stayHere', 0)) {
+  const box = el('div', { className: 'box' }, el('h2', { textContent: 'Open this in Chrome' }), el('p', { textContent: 'You are using the Samsung browser. Talking to the assistant and choosing your book folder work properly in Chrome.' }),
+    el('div', { className: 'row' }, el('a', { className: 'glink', href: `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end`, textContent: 'Open in Chrome' }), el('button', { type: 'button', textContent: 'Stay here', onclick: () => { store('stayHere', 1); box.remove(); } })));
+  $('tabs').after(box);
 }
 
 /* ---------- start ---------- */

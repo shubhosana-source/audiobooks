@@ -87,7 +87,7 @@ const Talk = (() => {
       if (/^(?:not-allowed|audio-capture)$/.test(e.error)) { rec = null; log({ heard: '', note: e.error }); micNote().then(t => reply(e.error === 'audio-capture' ? 'Another app is using the microphone. Close it, then try again.' : t)); rest(); }
       else if (/^(?:network|service-not-allowed|language-not-supported)$/.test(e.error)) { rec = null; slow = true; log({ heard: '', note: e.error }); if (!Ear.offline(set.lang)) { reply('Listening needs internet, or the quick offline listening in my settings.'); rest(); } else ears().then(() => { reply('Please say that again.'); listen(); }, x => { reply(x.message); rest(); }); }
     };
-    r.onend = () => { if (done) return; if (best.length) return use(); if (rec !== r) return; rec = null; if (mode === 'ask' && !busy) { log({ heard: '', note: 'heard nothing' }); reply('I did not hear anything. Tap the microphone and try again.'); rest(); } };
+    r.onend = () => { if (done) return; if (best.length) return use(); if (rec !== r) return; rec = null; if (mode === 'ask' && !busy) { log({ heard: '', note: 'heard nothing' }); quiet(); } };
     // A phone needs a moment to hand the microphone over when the wake phrase was using it.
     const go = () => { if (rec === r) { began = Date.now(); r.start(); } }; open ? setTimeout(go, 300) : go();
   }
@@ -100,7 +100,10 @@ const Talk = (() => {
     else { const w = woke(text); if (w !== null) { if (w.length < 3) return listen(); text = w; } }
     await run(text, true);
   }
-  function listen() { mode = 'ask'; state('Listening...'); if (!mic?.test && fast()) try { hearOnce(); } catch { slow = true; ears().catch(e => reply(e.message)); } $('tkMic').classList.add('on'); clearTimeout(cmdT); cmdT = setTimeout(() => { if (mode === 'ask' && !busy) { reply(''); rest(); } }, 9000); }
+  function listen() { mode = 'ask'; state('Listening...'); if (!mic?.test && fast()) try { hearOnce(); } catch { slow = true; ears().catch(e => reply(e.message)); } $('tkMic').classList.add('on'); clearTimeout(cmdT); cmdT = setTimeout(() => { if (mode === 'ask' && !busy) quiet(); }, 9000); }
+  /** Nothing was said. A question that is waiting for a yes or no stays on the screen, and is listened for once more. */
+  let missed = null;
+  function quiet() { if (asking) { if (missed !== asking) { missed = asking; return listen(); } return rest(); } reply('I did not hear anything. Tap the microphone and try again.'); rest(); }
   function rest() { mode = 'idle'; clearTimeout(cmdT); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); else if (!mic && !rec && !document.hidden && navigator.userActivation?.hasBeenActive && Ear.offline(set.lang)) ears().then(() => { if (mode === 'idle' && !busy) state(`Say "${set.words.split(',')[0].trim()}"`); }, () => { }); }
   function chime() { const c = new AudioContext(), o = new OscillatorNode(c, { frequency: 660 }), g = new GainNode(c, { gain: .08 }); o.connect(g).connect(c.destination); o.start(); o.frequency.setValueAtTime(880, c.currentTime + .09); g.gain.setTargetAtTime(0, c.currentTime + .16, .03); setTimeout(() => c.close(), 500); }
   const show = () => { $('tk').hidden = false; }, reply = t => { $('tkSay').textContent = t; };
