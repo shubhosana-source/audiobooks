@@ -7,8 +7,8 @@ const Ear = (() => {
     if (!task) { task = new Worker('ear-task.js', { type: 'module' }); task.onmessage = e => { const m = e.data; if (m.progress != null) return tell(Math.round(m.progress * 100)); const w = wait.get(m.id); wait.delete(m.id); m.error ? w[1](Error(m.error)) : w[0](m); }; task.onerror = () => { for (const w of wait.values()) w[1](Error('This needs internet the first time')); wait.clear(); task.terminate(); task = null; }; }
     return new Promise((ok, no) => { const id = ++n; wait.set(id, [ok, no]); task.postMessage({ ...m, id }, move || []); });
   }
-  async function ensure(k = 'hear', note = say) { if (!saved(k)) { if (!confirm(WHAT[k])) return false; tell = p => note(`Downloading: ${p}%`); await navigator.storage?.persist?.(); } await post({ kind: k, load: true }); tell = () => { }; store(KEY, [...new Set([...load(KEY, []), k])]); return true; }
-  return { saved, ensure, offline: lang => saved(lang === 'hi' ? 'hear-hi' : 'cmd') || lang !== 'hi' && saved('hear'), async hear(pcm, lang, times) { const r = await post({ kind: lang === 'hi' ? 'hear-hi' : !times && saved('cmd') ? 'cmd' : 'hear', pcm, lang, times }, [pcm.buffer]); return times ? r.chunks || [] : r.text.trim().replace(/^[\[(][^\])]*[\])]$/, ''); }, async translate(texts, dir) { return (await post({ kind: dir, texts })).texts; } };
+  async function ensure(k = 'hear', note = say, agreed) { if (!saved(k)) { if (!agreed && !confirm(WHAT[k])) return false; tell = p => note(`Downloading: ${p}%`); await navigator.storage?.persist?.(); } await post({ kind: k, load: true }); tell = () => { }; store(KEY, [...new Set([...load(KEY, []), k])]); return true; }
+  return { saved, ensure, rest() { task?.terminate(); task = null; for (const w of wait.values()) w[1](Error('stopped')); wait.clear(); }, offline: lang => saved(lang === 'hi' ? 'hear-hi' : 'cmd') || lang !== 'hi' && saved('hear'), async hear(pcm, lang, times) { const r = await post({ kind: lang === 'hi' ? 'hear-hi' : !times && saved('cmd') ? 'cmd' : 'hear', pcm, lang, times }, [pcm.buffer]); return times ? r.chunks || [] : r.text.trim().replace(/^[\[(][^\])]*[\])]$/, ''); }, raw: post, async translate(texts, dir) { return (await post({ kind: dir, texts })).texts; } };
 })();
 
 /* ---------- Ogg Opus: writing small audiobook files, and cutting a piece out of a long one ---------- */
@@ -315,6 +315,43 @@ const Live = (() => {
     if (!segs.length) $('tx').append(box); if (w && w !== 'setup' && load('live', false)) go2();
   }
   return { offer, stop() { my++; on = false; }, get on() { return on; }, get map() { return map; } };
+})();
+
+/* ---------- what works without internet and without the laptop: get it all, and prove it ---------- */
+const Offline = (() => {
+  const EN = 'The old philosopher walked slowly to the market in the morning.', HI = 'आज सुबह मौसम बहुत अच्छा है और हम किताब पढ़ रहे हैं।'; let busy = false, note = '', out = {};
+  const pcm = async blob => Ogg.mono(await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await blob.arrayBuffer())), clip = {}, spoken = async l => (clip[l] ??= await pcm((await Natural.quick.say(l === 'hi' ? HI : EN, 'qd_' + l)).blob)).slice(), sec = t => ((Date.now() - t) / 1000).toFixed(1) + ' s';
+  const part = (a, b) => { const w = b.toLowerCase().match(/[\p{L}\p{M}]+/gu) || []; return w.filter(x => a.toLowerCase().includes(x)).length / (w.length || 1); };
+  const voice = l => async () => { const t = Date.now(), r = await Natural.quick.say(l === 'hi' ? HI : EN, 'qd_' + l); return `${r.dur.toFixed(1)} s of speech in ${sec(t)}`; };
+  const hears = (k, l) => async () => { const a = await spoken(l), t = Date.now(), r = await Ear.raw({ kind: k, pcm: a, lang: l }, [a.buffer]); if (part(r.text, l === 'hi' ? HI : EN) < .5) throw Error('it heard: ' + r.text); return `understood ${(a.length / 16000 || 4).toFixed(0)} s in ${sec(t)}`.replace('understood 4 s', 'understood it'); };
+  const turns = (k, from, ok) => async () => { const t = Date.now(), [r] = await Ear.translate([from], k); if (!ok.test(r)) throw Error('it answered: ' + r); return `“${r}”, ${sec(t)}`; };
+  const LIST = [
+    ['Reading voice, English', 65, () => Natural.quick.list().includes('qd_en'), () => Natural.quick.get('qd_en'), voice('en')],
+    ['Reading voice, Hindi', 65, () => Natural.quick.list().includes('qd_hi'), () => Natural.quick.get('qd_hi'), voice('hi')],
+    ['Hearing your commands', 70, () => Ear.saved('cmd'), n => Ear.ensure('cmd', n, true), hears('cmd', 'en')],
+    ['Subtitles, English', 77, () => Ear.saved('hear'), n => Ear.ensure('hear', n, true), hears('hear', 'en')],
+    ['Subtitles and commands, Hindi', 250, () => Ear.saved('hear-hi'), n => Ear.ensure('hear-hi', n, true), hears('hear-hi', 'hi')],
+    ['Translation, English to Hindi', 110, () => Ear.saved('en-hi'), n => Ear.ensure('en-hi', n, true), turns('en-hi', 'The sun rises in the east.', /[\u0900-\u097F]/)],
+    ['Translation, Hindi to English', 110, () => Ear.saved('hi-en'), n => Ear.ensure('hi-en', n, true), turns('hi-en', 'सूरज पूर्व में उगता है।', /[a-z]{3}/i)],
+    ['Making audiobook files', 0, () => !!window.AudioEncoder, async () => { }, async () => { const t = Date.now(), w = Ogg.writer(24000), f = new Float32Array(240000); for (let i = 0; i < f.length; i++) f[i] = Math.sin(i / 20) * .2; await w.add(f); const b = await w.end(); if (b.size < 5000) throw Error('the file is empty'); return `10 s in ${sec(t)}`; }],
+    ['Scriptures', 0, () => true, async () => { }, async () => { const t = Date.now(), w = await verses(); if (!w.Eng) throw Error('they did not open'); return sec(t); }]
+  ];
+  const missing = () => LIST.filter(x => !x[2]());
+  function paint() {
+    const c = $('offC'); if (!c) return; const m = missing(), mb = m.reduce((a, x) => a + x[1], 0), tests = Object.keys(out).length, bad = Object.values(out).filter(x => !x[0]).length;
+    c.replaceChildren(el('h2', { textContent: 'Without internet and without the laptop' }), el('p', { className: 'dim', textContent: note || (m.length ? `${LIST.length - m.length} of ${LIST.length} parts are on this device. Getting the rest takes about ${mb} MB once. Use Wi-Fi.` : tests && !busy ? bad ? `${bad} of ${tests} parts did not work in the last test.` : `All ${tests} parts worked with the internet switched off for this page.` : 'Everything is on this device: reading aloud, listening, subtitles, translation and making audiobooks.') }));
+    for (const x of LIST) { const r = out[x[0]]; c.append(el('div', { className: 'row sp hit' }, el('span', {}, x[0], r ? el('br') : '', r ? el('small', { className: 'dim', textContent: r[1] }) : ''), el('span', { className: 'dim', textContent: r ? r[0] ? 'Works' : 'Problem' : x[2]() ? 'Ready' : x[1] + ' MB' }))); }
+    if (!busy) c.append(row(m.length ? btn('Get everything', () => all(), true) : '', btn('Test it all', () => test(), !m.length)));
+  }
+  async function all() { if (busy) return; busy = true; out = {}; try { await navigator.storage?.persist?.(); for (const x of missing()) { note = `Getting: ${x[0]}`; paint(); await x[3](t => { note = `Getting: ${x[0]}. ${t}`; paint(); }); } note = ''; } catch (e) { note = 'Stopped: ' + e.message + '. Press Get everything to continue.'; } busy = false; paint(); }
+  /** Cuts this page off from the internet, starts every part again from what is stored here, and lets each do a small task. */
+  async function test() {
+    if (busy) return; busy = true; out = {}; const sw = navigator.serviceWorker?.controller, cut = ms => sw?.postMessage({ cut: ms }); cut(600000); await new Promise(r => setTimeout(r, 300)); let off = false; try { await fetch('https://huggingface.co/robots.txt?x=' + Date.now(), { mode: 'no-cors' }); } catch { off = true; } Ear.rest(); Natural.quick.rest(); for (const k in clip) delete clip[k];
+    for (const x of LIST) { note = `${off ? 'Internet is off for this page. ' : ''}Testing: ${x[0]}`; paint(); if (!x[2]()) { out[x[0]] = [false, 'not on this device yet']; continue; } cut(600000); try { out[x[0]] = [true, await Promise.race([x[4](), new Promise((_, no) => setTimeout(() => no(Error('it took longer than 3 minutes')), 180000))])]; } catch (e) { out[x[0]] = [false, e.message]; } }
+    cut(0); Ear.rest(); busy = false; note = off ? '' : 'Tested, but the internet could not be switched off for this page, so this is not proof for offline use. Reload and try again.'; store('offTest', { at: Date.now(), off, out }); paint();
+  }
+  setTimeout(() => { if (PC) return; const c = el('div', { className: 'box' }); c.id = 'offC'; $('add').append(c); paint(); }, 900);
+  return { all, test, paint, get out() { return out; }, get busy() { return busy; } };
 })();
 
 /* ---------- every new book completes itself: ebooks get audio, recordings get their words ---------- */

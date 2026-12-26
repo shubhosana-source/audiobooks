@@ -167,7 +167,9 @@ const Natural = (() => {
     }
     if (my === run) busy = false;
   }
-  return {
+  /** The quick voices, one by one: which are here, fetching one, making a sound with one, and a fresh start that reads them from the device again. */
+  const quick = { list: qSaved, get: v => { localStorage.setItem('quickYes', '1'); return qGet(v); }, say: (text, v) => qpost({ text, voice: v }), rest() { qt?.terminate(); qt = null; qw.clear(); qReady.clear(); for (const k in qLoad) delete qLoad[k]; } };
+  return { quick,
     VOICES, HINDI, QUICK, load, out, plan, saved: () => saved() || qSaved().length > 0,
     /** True when the quick voice for this text can start straight away. */
     light(t) { return lapOn() || qReady.has(qFor(voice || 'qd_en', DEVA.test(t))); },

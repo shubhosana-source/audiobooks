@@ -35,7 +35,7 @@ async function sounds(t, lang) {
   speakMod ??= WebAssembly.compileStreaming(net('voice/lib/espeak-ng.wasm')); const mod = await speakMod;
   const e = await Speak({ instantiateWasm: (imp, cb) => { WebAssembly.instantiate(mod, imp).then(i => cb(i, mod)); return {}; }, print() { }, printErr() { }, arguments: ['--phonout', 'g', '-q', '-b', '1', '--ipa', '-v', lang, t] }); return e.FS.readFile('g', { encoding: 'utf8' }).replace(/\([a-z-]+\)/g, '').split('\n').join(' ').trim();
 }
-async function net(p) { const u = new URL(p, location.href), r = await fetch(u); if (r.ok) return r; const z = await fetch(u + '.gz'); if (!z.ok) throw Error('The voice files could not be loaded'); return new Response(z.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'application/wasm' } }); }
+async function net(p) { const u = new URL(p, location.href), r = await fetch(u).catch(() => null); if (r?.ok) return r; const z = await fetch(u + '.gz'); if (!z.ok) throw Error('The voice files could not be loaded'); return new Response(z.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'application/wasm' } }); }
 /** Long text is read in pieces so that the first words come quickly. */
 /** When a sentence goes on after this piece, the silence at its end is removed, so only a full stop sounds like one. */
 const FULL = /[.!?:\u0964\u0965\u2026]["'\u201d\u2019)\]]*$/, tail = (f, t, rate = 24000) => { if (FULL.test(t.trim())) return f; let n = f.length; while (n > rate * .1 && Math.abs(f[n - 1]) < .011) n--; return f.slice(0, Math.min(f.length, n + (rate * .05 | 0))); };
