@@ -407,13 +407,13 @@ let VP=load('voices',{});const DEF={en:'n:af_heart',hi:'n:hf_alpha'},two=l=>(l||
 const LN={en:'English',hi:'Hindi and Sanskrit'},langName=l=>{try{return LN[l]||new Intl.DisplayNames(['en'],{type:'language'}).of(l)}catch{return l}};
 const devVoice=k=>syn?.getVoices().find(x=>x.voiceURI===k);
 function voiceFor(l){const k=VP[l];return k&&(k.startsWith('n:')||devVoice(k))?k:DEF[l]||''}
-const voiceName=k=>k.startsWith('n:')?(Natural.VOICES.concat(Natural.HINDI).find(v=>v[0]===k.slice(2))||['','Natural'])[1].split(',')[0]:(devVoice(k)?.name||'Device').replace(/^(Microsoft|Google)\s+/,'').split(' - ')[0];
+const voiceName=k=>k.startsWith('n:')?(Natural.VOICES.concat(Natural.HINDI,Natural.QUICK.en,Natural.QUICK.hi).find(v=>v[0]===k.slice(2))||['','Natural'])[1].split(',')[0]:(devVoice(k)?.name||'Device').replace(/^(Microsoft|Google)\s+/,'').split(' - ')[0];
 const curLang=()=>{const g=segs[Math.max(si,0)];return g?two(/[\u0900-\u097F]/.test(g.t)?'hi':g.lang??=langOf(cur.b.title,g.t)):'en'};
 const TRY={en:'Hello. This is how I sound when I read a book to you.',hi:'नमस्ते। मैं आपको किताब इस आवाज़ में पढ़कर सुनाऊँगी।'};
 function utter1(t,l){const u=new SpeechSynthesisUtterance(t),k=voiceFor(l);if(k.startsWith('n:'))u.natural=k.slice(2);else if(devVoice(k))u.voice=devVoice(k);u.lang=u.voice?.lang||{en:'en-US',hi:'hi-IN'}[l]||l;return u}
 function voiceBox(){
   const box=$('vxList');box.textContent='';const now=cur?.b.kind==='text'?curLang():'en',dv=(syn?syn.getVoices():[]),langs=[...new Set([now,'en','hi',...dv.map(x=>two(x.lang))])];
-  for(const l of langs){const rows=[...({en:Natural.VOICES,hi:Natural.HINDI}[l]||[]).map(([id,n])=>['n:'+id,n,'Natural, works offline']),...dv.filter(x=>two(x.lang)===l).map(x=>[x.voiceURI,x.name.replace(/^(Microsoft|Google)\s+/,''),'Comes with this device'])];
+  for(const l of langs){const rows=[...(Natural.QUICK[l]||[]).map(([id,n])=>['n:'+id,n,'Quick and natural, best for phones']),...({en:Natural.VOICES,hi:Natural.HINDI}[l]||[]).map(([id,n])=>['n:'+id,n,'Natural, works offline']),...dv.filter(x=>two(x.lang)===l).map(x=>[x.voiceURI,x.name.replace(/^(Microsoft|Google)\s+/,''),'Comes with this device'])];
     if(!rows.length)continue;const d=el('details',{open:l===now||l==='en'||l==='hi'},el('summary',{textContent:langName(l)}));
     for(const[k,n,w]of rows){const on=voiceFor(l)===k,b=el('button',{type:'button',textContent:'Listen',onclick:()=>{stop();VP={...VP,[l]:k};store('voices',VP);voiceBox();tick();const u=utter1(TRY[l]||n,l),t=$('vxNote');t.textContent='Preparing '+n.split(',')[0]+'...';u.onstart=()=>t.textContent='Speaking: '+n.split(',')[0];u.onend=()=>t.textContent=n.split(',')[0]+' is selected.';u.onerror=e=>t.textContent=e.error;Natural.tell=x=>{t.textContent=x};Natural.speak(u)}});
       d.append(el('div',{className:'vrow'+(on?' on':'')},el('label',{},el('input',{type:'radio',name:'v-'+l,checked:on,onchange:()=>{VP={...VP,[l]:k};store('voices',VP);voiceBox();tick()}}),el('span',{},n,el('small',{textContent:w}))),b))}

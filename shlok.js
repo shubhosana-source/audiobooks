@@ -90,10 +90,10 @@ const Shl = (() => {
   }
   let getting = '', lastBad = '';
   function getBox() {
-    const st = el('p', { className: 'dim', id: 'vget', ariaLive: 'polite', textContent: getting }), all = btn('Get all scriptures', () => get(E.catalog), true); all.disabled = !!getting;
+    const st = el('p', { className: 'dim', id: 'vget', ariaLive: 'polite', textContent: getting }), all = btn('Get all scriptures', () => get(E.catalog), true); const vm = el('p', { className: 'dim', id: 'vmade', ariaLive: 'polite', textContent: made ? made + '.' : 'While the charger is connected and this page is open, this device prepares the voice for every verse, so that nothing has to wait.' }); all.disabled = !!getting;
     async function get(l) { if (getting) return; getting = 'Starting'; paint(); const bad = []; lastBad = ''; for (const c of l) { try { await c.download(); } catch (e) { lastBad = e.message; } if (lastBad) bad.push(c.name); lastBad = ''; } getting = ''; if (panel === 'get') paint(); say(bad.length ? 'Could not get: ' + bad.join(', ') + '. Check the internet and try again.' : 'Scriptures are saved on this device'); }
     const w = el('div', { className: 'vread' }, el('div', { className: 'box' }, el('h2', { textContent: 'Get scriptures' }), el('p', { className: 'dim', textContent: 'Get them once with internet. After that they open offline.' }), st, all),
-      ...E.catalog.map(c => { const n = E.shlokas.filter(s => s.scripture === c.scripture).length, b = btn(n > 30 ? 'Update' : 'Get', () => get([c])); b.disabled = !!getting; return el('div', { className: 'box row sp', style: 'flex-wrap:nowrap' }, el('span', {}, el('b', { textContent: c.name }), el('br'), el('small', { className: 'dim', textContent: `${n} verse${n === 1 ? '' : 's'} of ${short(c.scripture)} on this device` })), b); }));
+      vm, Natural.handheld ? btn('Prepare the voice for all verses now', e => { e.target.disabled = true; $('vmade').textContent = 'Preparing. Keep this page open.'; voices(true).then(() => { e.target.disabled = false; }); }) : '', ...E.catalog.map(c => { const n = E.shlokas.filter(s => s.scripture === c.scripture).length, b = btn(n > 30 ? 'Update' : 'Get', () => get([c])); b.disabled = !!getting; return el('div', { className: 'box row sp', style: 'flex-wrap:nowrap' }, el('span', {}, el('b', { textContent: c.name }), el('br'), el('small', { className: 'dim', textContent: `${n} verse${n === 1 ? '' : 's'} of ${short(c.scripture)} on this device` })), b); }));
     const f = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async e => { try { say(await restore(await e.target.files[0].text())); paint(); } catch (x) { say('That file is not a backup of verses'); } } });
     w.append(el('div', { className: 'box' }, el('h2', { textContent: 'Backup' }), el('p', { className: 'dim', textContent: 'Your notes, saved verses and progress in one file, to move them to another device.' }), row(btn('Save a backup', backup), btn('Restore a backup', () => f.click())), f)); return w;
   }
@@ -109,9 +109,26 @@ const Shl = (() => {
   let want = 0;
   async function gita(ch, no) { const my = ++want; if (show(`bg-${ch}-${no}`)) return true; if (!navigator.onLine) { say(`Gita ${ch}.${no} is not on this device yet. Open Get more when you have internet.`); paint(); return false; } say(`Getting Gita ${ch}.${no}`); await Promise.race([E.openGita(ch, no), new Promise(r => setTimeout(r, 15000))]); if (my !== want) return false; if (show(`bg-${ch}-${no}`)) return true; say('The internet is too slow to load that verse now. Try again, or use Get more to keep the whole Gita on this device.'); paint(); return false; }
 
+  const cur1 = () => v;
+  /* ---- reading voices made ahead of time, while nothing else is happening ---- */
+  let making = false, made = '';
+  async function voices(all) {
+    if (making || !Natural.handheld && !all) return; making = true;
+    try {
+      await engine(); const b = await navigator.getBattery?.().catch(() => null), power = () => !b || b.charging, MAX = 700e6; let used = load('voiceBytes', 0), n = 0;
+      const mine = E.shlokas.filter(s => s.scripture === v.scripture), i = Math.max(0, mine.findIndex(s => s.id === v.id)), list = [...mine.slice(i), ...mine.slice(0, i), ...E.shlokas.filter(s => s.scripture !== v.scripture)];
+      for (const s of list) {
+        if (used > MAX || document.hidden || (!power() && (b.level < .3 || n >= 30 && !all))) break; // on battery only the next verses; all of them while charging
+        for (const [t, l] of makeQueue(s).filter(x => !/^vw/.test(x[2] || ''))) { while (on || playing() || Talk.mode !== 'idle') await new Promise(r => setTimeout(r, 1500)); const size = await Natural.stock(voiced(t, l)); if (size === null) return; if (size) { used += size; store('voiceBytes', used); await new Promise(r => setTimeout(r, 120)); } }
+        n++; made = `${n} of ${list.length} verses are ready to play at once`; const e = $('vmade'); if (e) e.textContent = made + '.';
+      }
+    } catch (e) { made = e.message; } finally { making = false; }
+  }
+  setInterval(() => { if (!document.hidden && !on && !playing() && (view === 'shlok' || load('shlUsed', 0))) voices().catch(() => { }); }, 45000);
+
   /* ---- listening ---- */
-  function makeQueue() {
-    const q = [], c = E.clean, add = (t, l, id) => { t = c(t); if (t) q.push([t, l, id]); };
+  function makeQueue(x) {
+    const v = x || cur1(), q = [], c = E.clean, add = (t, l, id) => { t = c(t); if (t) q.push([t, l, id]); };
     lines(v.devanagari).forEach((t, i) => add(t, 'hi', 'vd' + i)); if (opt.mode === 'shloka') return q;
     if (opt.mode === 'full') (v.words || []).filter(w => w?.word && w.meaning).forEach((w, i) => { const s = E.split(w.meaning); add(w.word + (s.hi ? ', ' + s.hi : ''), 'hi', 'vw' + i); add(s.en, 'en', 'vw' + i); });
     part(v.hindiMeaning, /[^।?!]+[।?!]*/g).forEach((t, i) => add(t, /[\u0900-\u097F]/.test(t) ? 'hi' : 'en', 'vh' + i)); if (v.translation !== v.hindiMeaning) part(v.translation, /[^.?!]+[.?!]*["”’)]*/g).forEach((t, i) => add(t, 'en', 've' + i));
@@ -130,10 +147,10 @@ const Shl = (() => {
   }
   const sung = (src, my) => new Promise(ok => { const late = setTimeout(() => ok(false), 9000); chant.src = src; chant.playbackRate = +opt.speed; chant.onplaying = () => { clearTimeout(late); if (my === run) { tell('Sanskrit chanting'); lit(); document.querySelectorAll('#shl .vdev .vl').forEach(e => e.classList.add('on')); } }; chant.onended = () => ok(true); chant.onerror = () => { clearTimeout(late); ok(false); }; chant.play().catch(() => { clearTimeout(late); ok(false); }); });
   async function play() {
-    if (on) return; await engine(); stop(); tick(); Natural.cancel(); const my = ++run; on = true; held = false; bar();
+    if (on) return; await engine(); store('shlUsed', 1); stop(); tick(); Natural.cancel(); const my = ++run; on = true; held = false; bar();
     if (full) { chant.play().catch(() => hush()); return; }
     if (qi >= queue.length) { queue = makeQueue(); qi = 0; }
-    if (opt.src === 'chant' && qi === 0 && Natural.saved()) { const n = queue[lines(v.devanagari).length]; Natural.load(() => { }).then(() => n && my === run && Natural.prep(voiced(n[0], n[1]))).catch(() => { }); } // ready by the time the chanting ends
+    if (opt.src === 'chant' && qi === 0 && Natural.saved()) { const n = queue[lines(v.devanagari).length]; (Natural.handheld ? Promise.resolve() : Natural.load(() => { })).then(() => n && my === run && Natural.prep(voiced(n[0], n[1]))).catch(() => { }); } // ready by the time the chanting ends
     if (opt.src === 'chant' && qi === 0) for (const u of chants()) { tell('Getting the chanting'); const ok = await sung(u, my); if (my !== run) return; if (ok) { qi = lines(v.devanagari).length; break; } }
     chant.pause(); speakFrom(my);
   }
@@ -185,5 +202,6 @@ const Shl = (() => {
     for (const c of E.catalog.filter(c => !/108/.test(c.key))) { const full = () => E.shlokas.filter(s => s.scripture === c.scripture).length >= (FULL[c.scripture] || 60); if (full()) continue; try { await c.download(); } catch { } if (!full()) ok = false; } if (ok) store('stocked2', 1);
   }
   setTimeout(() => { if (localStorage.getItem('talk') || view === 'shlok') stock().catch(() => { }); }, 25000);
-  return { stock, paint, show, open: async id => { $('player').hidden = true; await engine(); panel = ''; back = null; const ok = byId(id) && (v = byId(id)); go('shlok'); if (ok) show(id); return !!ok; }, has: async id => { await engine(); return !!byId(id); }, gita, step, play, pause, hush, hold(f) { held = true; if (f) flow = true; }, ask, hits, bar, restore, progress(t, p) { if (/^could not|unreachable|failed/i.test(t || '')) lastBad = t; getting = !getting ? '' : p >= 100 || !t ? t || getting : `${t} ${p ? p + '%' : ''}`; const e = $('vget'); if (e) e.textContent = getting; }, get on() { return on || !!gap; }, get held() { return held; }, get verse() { return v; }, get opt() { return opt; }, get E() { return E; } };
+  setTimeout(() => { if (load('shlUsed', 0) || localStorage.getItem('talk')) Natural.warm(); }, 3000);
+  return { voices, stock, paint, show, open: async id => { $('player').hidden = true; await engine(); panel = ''; back = null; const ok = byId(id) && (v = byId(id)); go('shlok'); if (ok) show(id); return !!ok; }, has: async id => { await engine(); return !!byId(id); }, gita, step, play, pause, hush, hold(f) { held = true; if (f) flow = true; }, ask, hits, bar, restore, progress(t, p) { if (/^could not|unreachable|failed/i.test(t || '')) lastBad = t; getting = !getting ? '' : p >= 100 || !t ? t || getting : `${t} ${p ? p + '%' : ''}`; const e = $('vget'); if (e) e.textContent = getting; }, get on() { return on || !!gap; }, get held() { return held; }, get verse() { return v; }, get opt() { return opt; }, get E() { return E; } };
 })();

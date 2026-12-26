@@ -54,6 +54,27 @@ const AI = (() => {
 const Natural = (() => {
   const VOICES = [['af_heart', 'Heart, warm female'], ['af_bella', 'Bella, expressive female'], ['am_michael', 'Michael, calm male'], ['am_fenrir', 'Fenrir, deep male'], ['bf_emma', 'Emma, British female'], ['bm_george', 'George, British male']];
   const HINDI = [['hf_alpha', 'Asha, warm female'], ['hf_beta', 'Bela, bright female'], ['hm_omega', 'Om, deep male'], ['hm_psi', 'Prem, calm male']];
+  /* Quick voices for phones and tablets: about ten times lighter, so reading never waits. One download for each language. */
+  const QUICK = { hi: [['qf_hi', 'Priya, clear female'], ['qm_hi', 'Pratham, male']], en: [['qf_en', 'Linda, clear female'], ['qm_en', 'John, male']] };
+  let qt = null, qn = 0, qAsked = false; const qw = new Map(), qLoad = {}, qReady = new Set(), qSaved = () => { try { return JSON.parse(localStorage.getItem('quickVoices')) || []; } catch { return []; } };
+  const handheld = navigator.maxTouchPoints > 1 && !/Windows/.test(navigator.userAgent);
+  function qpost(m) {
+    if (!qt) { qt = new Worker('fast-task.js', { type: 'module' }); qt.onmessage = e => { const m = e.data; if (m.progress != null) return note(`Getting the quick voice: ${Math.round(m.progress * 100)}%`); const w = qw.get(m.id); qw.delete(m.id); m.error ? w?.[1](Error(m.error)) : w?.[0](m); }; qt.onerror = () => { for (const w of qw.values()) w[1](Error('The quick voice needs internet the first time')); qw.clear(); qt?.terminate(); qt = null; qReady.clear(); for (const k in qLoad) delete qLoad[k]; }; }
+    return new Promise((ok, bad) => { const id = ++qn; qw.set(id, [ok, bad]); qt.postMessage({ ...m, id }); });
+  }
+  const qGet = v => qLoad[v] ??= qpost({ voice: v, load: true }).then(() => { qReady.add(v); if (!qSaved().includes(v)) { localStorage.setItem('quickVoices', JSON.stringify([...qSaved(), v])); note('The quick voice is ready'); } navigator.storage?.persist?.(); }).catch(e => { delete qLoad[v]; throw e; });
+  /** Asks once, then fetches the voice for this language and afterwards the other one. */
+  function qWant(v) {
+    if (qSaved().includes(v)) { qGet(v).catch(() => { }); return true; } if (qLoad[v]) return true; if (!navigator.onLine) return false;
+    const agreed = qSaved().length || localStorage.getItem('quickYes'); if (!agreed) { if (qAsked) return false; qAsked = true; if (!confirm('Get the quick natural voices for Hindi and English? About 130 MB once, best on Wi-Fi. After that everything is read without waiting, also offline.')) return false; localStorage.setItem('quickYes', '1'); }
+    const other = v.replace(/(hi|en)$/, x => x === 'hi' ? 'en' : 'hi'); qGet(v).then(() => qSaved().includes(other) || qGet(other)).catch(e => note(e.message)); return true;
+  }
+  const qFor = (v, deva) => (v[0] === 'q' ? v.slice(0, 2) : v[1] === 'm' ? 'qm' : 'qf') + (deva ? '_hi' : '_en');
+  /* Sentences prepared earlier are kept on the device, so they start at once. */
+  const hash = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
+  const at = (v, t) => new URL('saved-voice/' + v + '-' + hash(t), location.href).href, shelf = new Set(); if (self.caches) caches.open('voice-saved').then(c => c.keys()).then(k => k.forEach(r => shelf.add(r.url))).catch(() => { });
+  const kept = async (v, t) => { const u = at(v, t); if (!shelf.has(u)) return null; const r = await (await caches.open('voice-saved')).match(u); if (!r) { shelf.delete(u); return null; } return { blob: await r.blob(), dur: +r.headers.get('x-dur') }; };
+  const to24 = (f, rate) => { if (rate === 24000) return f; const k = rate / 24000, o = new Float32Array(Math.floor((f.length - 1) / k)); for (let i = 0; i < o.length; i++) { const x = i * k, n = x | 0; o[i] = f[n] + (f[n + 1] - f[n]) * (x - n); } return o; };
   const KEY = 'natural-2', syn = window.speechSynthesis, out = new Audio(), DEVA = /[\u0900-\u097F]/;
   let task = null, loading = null, n = 0, voice = null, queue = [], run = 0, busy = false, no = false, near = false, note = () => {}, drop = null;
   // Seconds of speech made per second of work, measured on this device. Under 1 the listener would wait between sentences.
@@ -76,7 +97,7 @@ const Natural = (() => {
   }
   function make(text, v) {
     const k = v + '|' + text;
-    if (!made.has(k)) { const p = post({ text, voice: v }); p.catch(() => made.delete(k)); made.set(k, p); if (made.size > 8) made.delete(made.keys().next().value); }
+    if (!made.has(k)) { const p = v[0] === 'q' ? kept(v, text).then(x => x || qGet(v).then(() => qpost({ text, voice: v }))) : post({ text, voice: v }); p.catch(() => made.delete(k)); made.set(k, p); if (made.size > 8) made.delete(made.keys().next().value); }
     return made.get(k);
   }
   const two = l => (l || 'en').slice(0, 2).toLowerCase(), man = v => v[1] === 'm';
@@ -87,13 +108,17 @@ const Natural = (() => {
     const deva = DEVA.test(u.text), L = deva && !/^(mr|ne)/i.test(u.lang) ? 'hi' : two(u.lang), all = syn?.getVoices() || [];
     const can = deva || L === 'en', id = u.natural || voice, device = !!syn && (all.some(x => two(x.lang) === L) || !all.length && !can);
     if (u.voice && two(u.voice.lang) !== L) u.voice = all.find(x => two(x.lang) === L) || null; if (deva) u.lang = u.voice?.lang || (L === 'hi' ? 'hi-IN' : u.lang);
-    return { natural: can && !((no || slow()) && device) && (id || !device) ? fit(id || 'af_heart', deva) : null, device, L };
+    if (can && !near && (id?.[0] === 'q' || (handheld || slow()) && (id || !device || handheld))) { // a phone or tablet
+      const q = qFor(id || 'af_heart', deva); if (u.quiet && !qSaved().includes(q)) return { natural: null, device, L }; if (shelf.has(at(q, u.text)) || qReady.has(q)) return { natural: q, device, L }; if (qSaved().includes(q) || !device) return qWant(q) ? { natural: q, device, L } : { natural: device ? null : fit(id?.[0] === 'q' ? 'af_heart' : id || 'af_heart', deva), device, L };
+      if (!u.quiet) qWant(q); return { natural: null, device, L }; // the device's own voice reads until the download is ready
+    }
+    return { natural: can && !((no || slow()) && device) && (id || !device) ? fit(id?.[0] === 'q' ? 'af_heart' : id || 'af_heart', deva) : null, device, L };
   }
   async function byNatural(u, v, my, spare) {
-    if (!loading && !saved() && !await PCINFO && !confirm('Get the natural voices? They download about 95 MB once, then work offline, in English and Hindi.')) { no = true; throw Error('The natural voice is not downloaded'); }
-    await load(); if (my !== run) return;
+    const q = v[0] === 'q'; if (!q && !loading && !saved() && !await PCINFO && !confirm('Get the natural voices? They download about 95 MB once, then work offline, in English and Hindi.')) { no = true; throw Error('The natural voice is not downloaded'); }
+    if (!q) await load(); if (my !== run) return;
     const job = make(u.text, v), nx = queue[0], np = nx && plan(nx).natural; if (np) make(nx.text, np).catch(() => {});
-    let late; const a = await (spare && !near ? Promise.race([job, new Promise((_, bad) => late = setTimeout(() => { pace(.5); bad(Error('The natural voice is too slow on this device')); }, 4000))]) : job).finally(() => clearTimeout(late)); if (my !== run) return;
+    let late; const a = await (spare && !near ? Promise.race([job, new Promise((_, bad) => late = setTimeout(() => { if (!q) pace(.5); bad(Error('The natural voice is too slow on this device')); }, q ? 6000 : 4000))]) : job).finally(() => clearTimeout(late)); if (my !== run) return;
     const url = URL.createObjectURL(a.blob); out.src = url; out.playbackRate = u.rate || 1;
     const ws = [...u.text.matchAll(/\S+/g)]; let w = -1;
     const tick = setInterval(() => { const at = (out.currentTime / a.dur) * u.text.length; let k = w; while (k + 1 < ws.length && ws[k + 1].index <= at) k++; if (k !== w) { w = k; u.onboundary?.({ charIndex: ws[k].index }); } }, 60);
@@ -120,13 +145,23 @@ const Natural = (() => {
     if (my === run) busy = false;
   }
   return {
-    VOICES, HINDI, load, out, saved, plan,
+    VOICES, HINDI, QUICK, load, out, plan, saved: () => saved() || qSaved().length > 0,
+    /** True when the quick voice for this text can start straight away. */
+    light(t) { return qReady.has(qFor(voice || 'af_heart', DEVA.test(t))); },
+    /** Starts the quick voices that are already on this device, before they are needed. */
+    warm() { if (handheld && !near) for (const v of qSaved().slice(0, 2)) qGet(v).catch(() => { }); }, handheld,
+    /** Makes one sentence and keeps it on the device. False when it was there already or cannot be made now. */
+    async stock(u) {
+      const p = plan(Object.assign(u, { quiet: true })), v = p.natural; if (!v || v[0] !== 'q' || !qSaved().includes(v) || !window.AudioEncoder) return null; const k = at(v, u.text); if (shelf.has(k)) return 0;
+      await qGet(v); const r = await qpost({ text: u.text, voice: v, raw: true }), w = Ogg.writer(24000); await w.add(to24(r.pcm, r.rate)); const b = await w.end(); await (await caches.open('voice-saved')).put(k, new Response(b, { headers: { 'content-type': 'audio/ogg', 'x-dur': r.dur } })); shelf.add(k); return b.size;
+    },
+    has(u) { const v = plan(Object.assign(u, { quiet: true })).natural; return !!v && shelf.has(at(v, u.text)); }, get kept() { return shelf.size; }, async forget() { await caches.delete('voice-saved'); shelf.clear(); },
     get speed() { return speed; }, get slow() { return slow(); },
     get loaded() { return !!loading; }, get voice() { return voice; }, set tell(f) { note = f; },
     use(v) { voice = v || null; no = false; },
     /** One sentence as raw sound, for making audiobook files. */
-    async clip(text, v) { await load(); const a = await post({ text, voice: v }); return Float32Array.from(new Int16Array(await a.blob.arrayBuffer(), 44), x => x / 32768); },
-    prep(u) { const v = loading && plan(u).natural; if (v) loading.then(() => make(u.text, v)).catch(() => {}); },
+    async clip(text, v) { if (v[0] === 'q') { await qGet(v); const r = await qpost({ text, voice: v, raw: true }); return to24(r.pcm, r.rate); } await load(); const a = await post({ text, voice: v }); return Float32Array.from(new Int16Array(await a.blob.arrayBuffer(), 44), x => x / 32768); },
+    prep(u) { const v = plan(Object.assign(u, { quiet: true })).natural; if (v?.[0] === 'q') return void make(u.text, v).catch(() => { }); if (v && loading) loading.then(() => make(u.text, v)).catch(() => {}); },
     speak(u) { queue.push(u); pump(); },
     cancel() { run++; queue = []; busy = false; out.pause(); syn?.cancel(); drop?.(); drop = null; }
   };
