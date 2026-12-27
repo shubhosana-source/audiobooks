@@ -46,12 +46,14 @@ const Shelve = (() => {
       if (n) { await refresh(); say(n === 1 ? 'Saved in your audiobook folder' : `${n} books saved in your audiobook folder`); }
     } catch (e) { if (!told || tell) { told = true; say('Could not save into the folder: ' + e.message); } } finally { busy = false; } return n;
   }
+  /** Takes a file out of the folder, and its own folder too when nothing is left in it. Sections stay. */
+  async function del(path) { const p = path.split('/'); await (await dirOf(path, false))[0].removeEntry(p.pop()); while (p.length > 1 || p.length && p[0] !== 'Other books' && !SECTIONS.some(s => s[0].split('/')[0] === p[0])) { if (SECTIONS.some(s => s[0] === p.join('/'))) return; try { await (await dirOf(p.join('/'), false))[0].removeEntry(p.at(-1)); } catch { return; } p.pop(); } }
   /** A file already in the folder, or nothing. */
   async function read(path) { try { const [d, name] = await dirOf(path, false); return await (await d.getFileHandle(name)).getFile(); } catch { return null; } }
   /** Shown until the folder may be written to. */
   async function card(box) { if (PC || !dirs.length || locked.length || await can(dirs[0])) return; box.append(el('div', { className: 'box' }, el('b', { textContent: 'Save new books into your audiobook folder' }), el('p', { className: 'dim', textContent: 'New audiobooks and ebooks then go into the matching section, such as Philosophy or Fiction. Your existing files are never changed.' }), el('button', { className: 'pri', textContent: 'Allow saving into ' + dirs[0].name, onclick: async e => { e.target.disabled = true; if (await ask(dirs[0])) { e.target.closest('.box').remove(); say('New books will be saved there'); run(); } else { e.target.disabled = false; say('The folder can still be read. Books stay inside the app.'); } } }))); }
   setInterval(() => { if (!document.hidden) run(); }, 45000); setTimeout(run, 20000);
-  return { TEMP, ask, can, run, card, dest, read };
+  return { TEMP, ask, can, run, card, dest, read, write, del };
 })();
 /* Every finished audiobook ends up in the folder of the phone and of the tablet. The laptop passes them on; a book deleted here later stays deleted. */
 const Both = (() => {

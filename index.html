@@ -160,7 +160,7 @@ body.sh #top,body.sh #lib,body.sh #ask,body.sh #askHits,body.sh #start,body.sh #
   </div>
 </div>
 <dialog id="mk" style="max-width:480px;width:calc(100% - 32px);border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);padding:18px">
-  <h2 id="mkName" style="margin-bottom:12px"></h2><label class="dim">Language<select id="mkLang"></select></label>
+  <h2 id="mkName" style="margin-bottom:12px"></h2><label class="dim">Language<select id="mkLang"></select></label><label class="dim" id="mkWhereL" hidden>Made on<select id="mkWhere"><option value="laptop">The laptop, much faster</option><option value="here">This device, without the laptop</option></select></label>
   <p class="dim" id="mkInfo"></p><label class="row" style="flex-wrap:nowrap"><input type="checkbox" id="mkTry" style="width:22px;min-height:22px"> Try the first part only</label>
   <form method="dialog" class="row" style="margin-top:16px"><button type="button" class="pri" id="mkGo">Start</button><button>Cancel</button></form>
 </dialog>
@@ -178,7 +178,7 @@ body.sh #top,body.sh #lib,body.sh #ask,body.sh #askHits,body.sh #start,body.sh #
 const $=id=>document.getElementById(id);
 // The second player is for streams from other websites: browsers silence those when sound effects are applied.
 const AUS=[$('au'),new Audio()];let au=AUS[0],extraBooks=[];
-const AUD={opus:'audio/ogg; codecs=opus',ogg:'audio/ogg',mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',flac:'audio/flac'};
+const AUD={opus:'audio/ogg; codecs=opus',ogg:'audio/ogg',mp3:'audio/mpeg',m4a:'audio/mp4',m4b:'audio/mp4',aac:'audio/aac',wav:'audio/wav',flac:'audio/flac'};
 const SUB=['vtt','srt','lrc'], TXT=['txt','epub','pdf'];
 let PC=false, books=[], cur=null, dirs=[];
 function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
@@ -362,7 +362,7 @@ function save(){if(!cur||!cur.ready)return;const{b,i}=cur;let t,f;
   prog[b.key]={i,t,f,at:Date.now()};store('prog',prog)}
 async function openBook(b,i,t,autoplay){
   if(cur&&cur.b===b&&i===undefined){$('player').hidden=false;return}
-  save();stop();Live.stop();const my=++opening,p=prog[b.key]||{};i=Math.min(i??p.i??0,b.parts.length-1);t=t??p.t??0;
+  save();stop();Live.stop();Flow.forget();const my=++opening,p=prog[b.key]||{};i=Math.min(i??p.i??0,b.parts.length-1);t=t??p.t??0;
   if(OshoSave.move1(b,i,t,autoplay))return;
   au=AUS[b.online?1:0];cur={b,i,ready:false};segs=[];si=wi=page=-1;$('tx').textContent='';
   const part=b.parts[i],isA=b.kind==='audio';
@@ -373,14 +373,15 @@ async function openBook(b,i,t,autoplay){
   $('prev').hidden=$('next').hidden=b.parts.length<2;icon($('back'),'back',isA?'Back 15 seconds':'Previous sentence',isA?'15':'1');icon($('fwd'),'fwd',isA?'Forward 30 seconds':'Next sentence',isA?'30':'1');
   try{
     if(isA){
-      let src=OshoSave.src(part.f.url);if(!src){const f=await part.f.get();if(my!==opening)return;if(url)URL.revokeObjectURL(url);src=url=URL.createObjectURL(f.slice(0,f.size,AUD[part.f.ext]))}
+      const tw=Clock.twin(b,i);let src=tw?'':OshoSave.src(part.f.url);if(!src){const f=await(tw||part).f.get();if(my!==opening)return;if(url)URL.revokeObjectURL(url);src=url=URL.createObjectURL(f.slice(0,f.size,AUD[(tw||part).f.ext]))}
+      await Clock.load(au,b,part.f,tw?'saved':'',()=>my===opening);if(my!==opening)return;
       await new Promise((ok,no)=>{au.onloadedmetadata=ok;au.onerror=()=>no(Error(b.online?'This recording could not be played. Check the internet connection.':'This audio file could not be opened'));au.src=src});
       if(my!==opening)return;au.playbackRate=+$('rate').value;if(t<au.duration-2)au.currentTime=t;cur.ready=true;
       if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:b.parts.length>1?part.name:b.title,artist:b.parts.length>1?b.title:b.shelf});
       if(autoplay)au.play().catch(()=>{});
-      const k=part.subs&&SUB.find(x=>part.subs[x]);
-      if(k){const x=parseSubs(await(await part.subs[k].get()).text(),k);if(my!==opening)return;segs=x}
-      if(!segs.length){const kept=b.online&&OshoSave.has(part.f.url);$('tx').append(el('div',{className:'none'},cover(b),b.online?el('p',{textContent:kept?'Saved on this device.':'Playing from '+b.online+'.'}):'',b.online&&!kept?btn('Save for offline',e=>{e.target.disabled=true;keep(b,b.id?null:i)}):''));await Live.offer(b,i)}
+      const ps=part.subs||tw?.subs,k=ps&&SUB.find(x=>ps[x]);
+      if(k){const x=parseSubs(await(await ps[k].get()).text(),k);if(my!==opening)return;segs=x}
+      if(!segs.length){const kept=b.online&&(tw||OshoSave.has(part.f.url));$('tx').append(el('div',{className:'none'},cover(b),b.online?el('p',{textContent:kept?'Saved on this device.':'Playing from '+b.online+'.'}):'',b.online&&!kept?btn('Save for offline',e=>{e.target.disabled=true;keep(b,b.id?null:i)}):''));await Live.offer(b,i)}
     }else{
       const f=await part.f.get();const x=await fileText(f,part.f.ext);if(my!==opening)return;segs=toSegs(x);cur.ready=true;si=Math.min(t|0,segs.length-1);show(si,-1,true);
       if(autoplay)speak();
@@ -445,7 +446,7 @@ function stop(){hush();AUS.forEach(a=>a.pause())}
 function toggle(){if(!cur?.ready)return;if(cur.b.kind==='text'){if(speaking){hush();save()}else speak()}else au.paused?au.play().catch(e=>say('Could not play: '+e.message)):au.pause();tick()}
 function skip(d){if(!cur?.ready)return;if(cur.b.kind==='audio')au.currentTime=Math.max(0,Math.min(au.duration-.1,au.currentTime+d));else jump(si+(d>0?1:-1));tick()}
 function move(d,auto){if(!cur)return;const i=cur.i+d;if(i<0||i>=cur.b.parts.length)return;openBook(cur.b,i,0,auto??playing())}
-for(const a of AUS){a.preload='metadata';const me=f=>()=>{if(a===au)f()};a.onplay=me(()=>{quiet();loop();tick()});a.onpause=me(()=>{save();tick()});a.onseeked=me(()=>{tick();save()});a.ontimeupdate=me(()=>{tick();if(Date.now()-(prog[cur?.b.key]?.at||0)>5000)save()});a.onended=me(()=>{save();move(1,true)})}
+for(const a of AUS){a.preload='metadata';const me=f=>()=>{if(a===au)f()};a.onplay=me(()=>{quiet();loop();tick()});a.onpause=me(()=>{save();tick()});a.onseeked=me(()=>{tick();save()});a.ontimeupdate=me(()=>{tick();if(Date.now()-(prog[cur?.b.key]?.at||0)>5000)save()});a.onended=me(()=>{save();if(cur.i===cur.b.parts.length-1&&Flow.more(cur.b,cur.i+1))return;move(1,true)})}
 $('play').onclick=$('mPlay').onclick=toggle;$('back').onclick=()=>skip(-15);$('fwd').onclick=()=>skip(30);$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
 $('part').onchange=()=>openBook(cur.b,+$('part').value,0,playing());
 $('rate').onchange=()=>{au.playbackRate=+$('rate').value;store('rate',+$('rate').value);if(speaking){hush();speak()}tick()};
@@ -469,7 +470,7 @@ $('tScan').onclick=()=>$('fScan').click();
 $('fScan').onchange=async e=>{const fs=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));e.target.value='';let n=0;for(const f of fs){say(`Reading page ${++n} of ${fs.length}`);try{const r=await post('ocr',f,'application/octet-stream');$('tBody').value+=($('tBody').value?'\n\n':'')+r.text}catch(x){say(f.name+': '+x.message);return}}say('Check the text, then save it')};
 function ytSetup(){const mine=!!(PC||Lap.cfg);document.querySelector('#yw option[value=youtube]').hidden=!mine;$('ytHelp').textContent=(mine?'Works with YouTube videos and playlists, most other video and podcast sites, direct audio files, ebook files and web articles. The laptop downloads the sound, shrinks it and adds read-along when captions exist.':'Works with direct links to audio files, ebook files and web articles.')+(PC||!mine?'':' Links you add here go to your laptop, then come back to this device when they are ready.')+' Use it for things that are free to download.';if(!PC){$('yt').value=load('yt','');$('yt').oninput=()=>store('yt',$('yt').value)}}
 $('ytGo').onclick=async()=>{const t=$('yt').value.trim();if(!t){say('Paste a link first');return}if(!PC){const rest=[];for(const u of t.split(/\s+/)){say('Getting the link');try{if(await directLink(u)){say('Added');continue}}catch(e){say(e.message)}rest.push(u)}$('yt').value=rest.join('\n');store('yt',$('yt').value);if(!rest.length)return;if(!await Lap.need())return;try{const l=rest,r=await Lap.call('api/youtube',{body:{links:l}});store('pending',[...load('pending',[]),...r.refs.map((ref,i)=>({name:l[i],ref}))]);$('yt').value='';store('yt','');say('Your laptop has started');sync()}catch(e){say(e.message)}return}try{await post('youtube',JSON.stringify({links:t.split(/\s+/)}));$('yt').value='';say('Started. Progress is at the top of this page.');watch()}catch(e){say(e.message)}};
-let wT,active=0;async function watch(){clearTimeout(wT);try{const j=await(await fetch('api/jobs')).json(),n=j.filter(x=>!x.done).length;$('jobs').textContent='';$('jobBox').hidden=!j.length;j.slice(-8).reverse().forEach(x=>$('jobs').append(el('div',{className:'row sp hit'},el('span',{textContent:x.name+': '+x.state}),x.done?'':el('button',{textContent:'Stop',onclick:()=>post('stop',JSON.stringify({id:x.id})).then(watch,e=>say(e.message))}))));const m=n*1000-j.reduce((a,x)=>a+x.parts,0);if(active&&m!==active)refresh();active=m;if(!watch.old)watch.old=new Set(j.filter(x=>x.done).map(x=>x.ref));for(const x of j)if(x.done&&!watch.old.has(x.ref)){watch.old.add(x.ref);if(!after[x.ref])Auto.laptopDone(x)}for(const x of j)if(x.done&&after[x.ref]){const f=after[x.ref];delete after[x.ref];if(/^failed/.test(x.state))Talk.tell(x.name+' did not work: '+x.state.replace(/^failed: ?/,''));else f(x)}if(n)wT=setTimeout(watch,2000)}catch{$('jobs').textContent='The PC helper is not running.'}}
+let wT,active=0;async function watch(){clearTimeout(wT);try{const j=await(await fetch('api/jobs')).json(),n=j.filter(x=>!x.done).length;$('jobs').textContent='';$('jobBox').hidden=!j.length;j.slice(-8).reverse().forEach(x=>$('jobs').append(el('div',{className:'row sp hit'},el('span',{},x.name+': '+x.state,el('br'),Work.line('this laptop',x.was,x.now,!x.done)),x.done?'':el('button',{textContent:'Stop',onclick:()=>post('stop',JSON.stringify({id:x.id})).then(watch,e=>say(e.message))}))));const m=n*1000-j.reduce((a,x)=>a+x.parts,0);if(active&&m!==active)refresh();active=m;if(!watch.old)watch.old=new Set(j.filter(x=>x.done).map(x=>x.ref));for(const x of j)if(x.done&&!watch.old.has(x.ref)){watch.old.add(x.ref);if(!after[x.ref])Auto.laptopDone(x)}for(const x of j)if(x.done&&after[x.ref]){const f=after[x.ref];delete after[x.ref];if(/^failed/.test(x.state))Talk.tell(x.name+' did not work: '+x.state.replace(/^failed: ?/,''));else f(x)}if(n)wT=setTimeout(watch,2000)}catch{$('jobs').textContent='The PC helper is not running.'}}
 $('pPhone').onclick=async()=>{const b=cur.b;$('pPhone').disabled=true;say('Copying to phone. Large books take a few minutes.');try{const r=await post('phone',JSON.stringify({paths:b.parts.flatMap(p=>[p.f.path,...Object.values(p.subs||{}).map(s=>s.path)])}));say(r.copied+' files copied, '+r.skipped+' already there')}catch(e){say(e.message)}$('pPhone').disabled=false};
 
 </script>
@@ -481,5 +482,7 @@ $('pPhone').onclick=async()=>{const b=cur.b;$('pPhone').disabled=true;say('Copyi
 <script src="talk.js"></script>
 <script src="extras.js"></script>
 <script src="shelve.js"></script>
+<script src="tidy.js"></script>
+<script src="clock.js"></script>
 </body>
 </html>

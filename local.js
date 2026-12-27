@@ -41,7 +41,7 @@ const Ogg = (() => {
     for (let i = from; i + 27 < b.length;) { if (b[i] !== 79 || b[i + 1] !== 103 || b[i + 2] !== 103 || b[i + 3] !== 83 || b[i + 4]) { i++; continue; } const n = b[i + 26]; if (i + 27 + n > b.length) return; let len = 27 + n; for (let k = 0; k < n; k++) len += b[i + 27 + k]; if (i + len > b.length) return; yield { i, len, g: Number(new DataView(b.buffer, b.byteOffset).getBigInt64(i + 6, true)) }; i += len; }
   }
   /** Sound between two moments of a long Opus file, reading only a small slice of it. Gives 16 kHz samples and their exact start. */
-  async function cut(f, from, secs) {
+  async function cut(f, from, secs, rate = 16000) {
     let headLen = 0; for (const n of [131072, 4194304]) { for (const p of pages(await bytes(f, 0, n))) if (p.g > 0) { headLen = p.i; break; } if (headLen) break; } if (!headLen) throw Error('This recording could not be read');
     const head = await bytes(f, 0, headLen), want = Math.max(0, from - .2) * 48000; let lo = headLen, hi = f.size;
     while (hi - lo > 200000) { const mid = (lo + hi) >> 1; let p = null; for (const x of pages(await bytes(f, mid, mid + 140000))) if (x.g > 0) { p = x; break; } if (!p || p.g >= want) hi = mid; else lo = mid + p.i; }
@@ -49,10 +49,10 @@ const Ogg = (() => {
     for (; ;) { b = await bytes(f, lo, lo + size); list = []; base = 0; let done = false; for (const p of pages(b)) { if (p.g < 0) continue; if (p.g <= want) { base = p.g; list = []; continue; } list.push(p); if (p.g > (from + secs) * 48000) { done = true; break; } } if (done || lo + size >= f.size) break; size *= 2; }
     if (!list.length) throw Error('That is the end of the recording');
     let k = 2; const out = [head]; for (const p of list) { const c = b.slice(p.i, p.i + p.len), v = new DataView(c.buffer); c[5] &= ~1; v.setBigInt64(6, BigInt(p.g - base), true); v.setUint32(18, k++, true); out.push(seal(c)); }
-    const a = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await new Blob(out).arrayBuffer()); return { pcm: mono(a), at: base / 48000 };
+    const a = await new OfflineAudioContext(1, 1, rate).decodeAudioData(await new Blob(out).arrayBuffer()); return { pcm: mono(a), at: base / 48000 };
   }
   const mono = a => { const o = a.getChannelData(0).slice(); if (a.numberOfChannels > 1) { const r = a.getChannelData(1); for (let i = 0; i < o.length; i++) o[i] = (o[i] + r[i]) / 2; } return o; };
-  return { writer, cut, mono };
+  return { writer, cut, mono, page };
 })();
 
 const Local = (() => {
@@ -62,37 +62,41 @@ const Local = (() => {
   function paint() {
     const box = $('making2'); if (!box) return; box.textContent = '';
     const still = jobs.filter(j => j !== active && !j.on), fold = still.length > 1 ? el('details', { open: opened, ontoggle: e => { opened = e.target.open; } }, el('summary', { textContent: `${still.length} unfinished, paused` })) : null; if (fold) fold.id = 'stillJobs';
-    for (const j of jobs) (fold && still.includes(j) ? fold : box).append(el('div', { className: 'row sp hit' }, el('span', { textContent: `${j.name}: ${j.state || 'waiting'}` }), row(j !== active && !j.on ? btn('Continue', () => { j.on = true; j.state = 'waiting'; paint(); go1(); }, true) : '', btn(j === active ? 'Pause' : 'Remove', () => { if (j === active) { j.on = false; j.state = 'pausing'; } else jobs = jobs.filter(x => x !== j); keepJobs(); paint(); }))));
+    for (const j of jobs) (fold && still.includes(j) ? fold : box).append(el('div', { className: 'row sp hit' }, el('span', {}, `${j.name}: ${j.state || 'waiting'}`, el('br'), Work.line(Work.me(), j.was || (j.items || j.files || []).reduce((a, x) => a + (x.size || 0), 0), j.now)), row(!j.kind ? btn('Play', () => Flow.play(j)) : '', !j.kind && Lap.info?.voice?.length ? btn('Use the laptop', () => toLaptop(j), true) : '', j !== active && !j.on ? btn('Continue', () => { j.on = true; j.state = 'waiting'; paint(); go1(); }, true) : '', btn(j === active ? 'Pause' : 'Remove', () => { if (j === active) { j.on = false; j.state = 'pausing'; } else { jobs = jobs.filter(x => x !== j); if (j.kind === 'tidy') Tidy.skip(j); } keepJobs(); paint(); }))));
     if (fold) box.append(fold);
   }
   /** Works through the waiting books one by one. Finished parts are kept, so it can stop and continue at any time. */
   async function go1() {
     if (active) return; const j = active = jobs.find(x => x.on); if (!j) { lock?.release().catch(() => { }); lock = null; return paint(); }
     const awake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch { } }; await awake(); document.addEventListener('visibilitychange', awake);
-    try { await (j.kind === 'subs' ? listenPart(j) : j.kind === 'osho' ? talks(j) : j.kind === 'shrink' ? Shrink.job(j, paint, keepJobs) : make(j)); jobs = jobs.filter(x => x !== j); await refresh(); Talk.tell(`${j.name} is ready on this device.`); }
-    catch (e) { j.on = false; j.state = e.message === 'paused' ? 'paused' : 'stopped: ' + e.message; }
+    try { await (j.kind === 'subs' ? listenPart(j) : j.kind === 'osho' ? talks(j) : j.kind === 'tidy' ? Tidy.job(j, paint) : j.kind === 'shrink' ? Shrink.job(j, paint, keepJobs) : make(j)); jobs = jobs.filter(x => x !== j); if (!j.kind) Work.done(j.name, Work.me(), 0, j.now); await refresh(); Talk.tell(`${j.name} is ready on this device.`); }
+    catch (e) { j.on = !!j.again && e.message === 'paused'; delete j.again; j.state = j.on ? 'waiting' : e.message === 'paused' ? 'paused' : 'stopped: ' + e.message; }
     document.removeEventListener('visibilitychange', awake); active = null; await keepJobs(); paint(); go1();
   }
   async function make(j) {
     const total = j.parts.reduce((a, p) => a + p.paras.flat().join(' ').length, 0) || 1; let done = 0, fresh = 0; const t0 = Date.now(), base = `Narrated ebooks/${j.name}/`;
     for (const p of j.parts) {
       const len = p.paras.flat().join(' ').length, file = base + p.name; if (await hasFile(file + '.opus')) { done += len; continue; }
-      const w = Ogg.writer(24000, { TITLE: p.name, ALBUM: j.name }), cues = [];
+      const w = Ogg.writer(24000, { TITLE: p.name, ALBUM: j.name }), cues = []; let bit = null, k0 = 0, chars = 0; Flow.part(j.name, p.name);
+      const cutBit = async () => { if (!bit) return; const b = bit; bit = null; chars = 0; Flow.add(j.name, p.name, k0++, b.off, await b.w.end(), b.cues); };
       try {
         for (const q of p.paras) {
           let lines = q; if (j.dir) lines = (await Ear.translate(q, j.dir)).flatMap(sents).flatMap(t => breath(t));
           const src = q.join(' ').length;
           for (const t of lines) {
             if (!j.on) throw Error('paused'); const v = Natural.plan({ text: t, lang: hi(t) ? 'hi' : 'en', natural: j.voice || (Natural.handheld ? hi(t) ? 'qd_hi' : 'qd_en' : 'af_heart') }).natural; if (!v) throw Error('no voice for this language on this device');
-            const f = await Natural.clip(t, v), s = w.secs; await w.add(Natural.tail(f, t)); cues.push(`${vt(s)} --> ${vt(w.secs)}\n${t}\n`); await w.add(new Float32Array(24000 * (FULL.test(t) ? .16 : /[,;\u2014]$/.test(t) ? .06 : .02)));
+            const f = await Natural.clip(t, v), s = w.secs, clip = Natural.tail(f, t), rest = new Float32Array(24000 * (FULL.test(t) ? .16 : /[,;\u2014]$/.test(t) ? .06 : .02)); await w.add(clip); bit ??= { w: Ogg.writer(24000), cues: [], off: s }; const s2 = bit.w.secs; await bit.w.add(clip); bit.cues.push([s2, bit.w.secs, t]); await bit.w.add(rest); chars += t.length; cues.push(`${vt(s)} --> ${vt(w.secs)}\n${t}\n`); await w.add(rest); if (FULL.test(t) && chars >= (k0 < 2 ? 170 : k0 < 4 ? 320 : 600)) await cutBit();
             const k = src * t.length / (lines.join('').length || 1); done += k; fresh += k; const left = (Date.now() - t0) / fresh * (total - done) / 60000; j.state = `${Math.floor(done / total * 100)}%, ${p.name} of ${j.parts.length}` + (fresh > 600 ? `, about ${left < 90 ? Math.max(1, Math.round(left)) + ' min' : (left / 60).toFixed(1) + ' hours'} left` : '') + '. Keep this page open'; paint();
           }
           await w.add(new Float32Array(24000 * .35));
         }
-        const blob = await w.end(); await put(file + '.vtt', new Blob(['WEBVTT\n\n' + cues.join('\n')], { type: 'text/vtt' })); await put(file + '.opus', blob); await refresh();
-      } catch (e) { w.drop(); throw e; }
+        await cutBit(); const blob = await w.end(); await put(file + '.vtt', new Blob(['WEBVTT\n\n' + cues.join('\n')], { type: 'text/vtt' })); await put(file + '.opus', blob); j.now = (j.now || 0) + blob.size; await refresh();
+      } catch (e) { w.drop(); bit?.w.drop(); throw e; }
     }
+    Flow.over(j.name, base.slice(0, -1));
   }
+  /** Puts one book at the front, for example because someone wants to hear it now. The other one goes on afterwards. */
+  function front(j) { jobs = [j, ...jobs.filter(x => x !== j)]; if (active === j) return; j.on = true; j.state = 'waiting'; if (active) { active.again = true; active.on = false; } paint(); go1(); }
   /** Read-along for a recording that has none: listens to it in pieces of half a minute. */
   async function listenPart(j) {
     j.paths ??= [j.path]; j.idx ??= 0;
@@ -134,7 +138,7 @@ const Local = (() => {
   async function ask(b, to) {
     const d = $('mk'); let ss; try { ss = await bookText(b); } catch (e) { return say(e.message); } if (!ss.length) return say('This book has no text to read');
     const from = langOf(b.title, ss.slice(0, 300).map(s => s.t).join(' ')), sel = $('mkLang'), n = { en: 'English', hi: 'Hindi' }, other = from === 'en' ? 'hi' : 'en'; if (!n[from]) return say('This device can make audiobooks in English and Hindi. Other languages need the laptop.');
-    sel.replaceChildren(...(b.kind === 'text' ? [el('option', { value: from, textContent: n[from] + ' (original)' })] : []), el('option', { value: other, textContent: 'Translate to ' + n[other] })); $('mkName').textContent = b.title;
+    sel.replaceChildren(...(b.kind === 'text' ? [el('option', { value: from, textContent: n[from] + ' (original)' })] : []), el('option', { value: other, textContent: 'Translate to ' + n[other] })); $('mkName').textContent = b.title; $('mkWhereL').hidden = true;
     const mins = ss.reduce((a, s) => a + s.t.length, 0) / 15.5 / 60, paint = () => { $('mkGo').disabled = false; $('mkInfo').textContent = `This book is already in ${n[from]}. Made on this device with the natural voice, about ${mins < 90 ? Math.max(1, Math.round(mins)) + ' minutes' : (mins / 60).toFixed(1) + ' hours'} long. Keep this page open and the charger in. You can pause and continue.` + (sel.value !== from ? ' The translation is simple and can contain mistakes. The laptop translates better.' : ''); };
     if (to && [...sel.options].some(o => o.value === to)) sel.value = to; $('mkTry').checked = false; sel.onchange = paint; paint(); d.showModal(); $('mkGo').onclick = async () => { d.close(); try { await start(b, { to: sel.value, first: $('mkTry').checked }); say('Started. Progress is on the main page.'); } catch (e) { say(e.message); } };
   }
@@ -145,9 +149,11 @@ const Local = (() => {
     const f = p.get ? await p.get() : null; if (/\.(?:opus|mp3)$/i.test(p.path)) return Ear.hear((await sound(cur.b, p, from, at - from, au.duration, f)).pcm.slice(0, 16000 * 29), lang);
     if (!f || f.size > 4e7) throw Error('This kind of file needs the laptop for that.'); return Ear.hear(Ogg.mono(await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await f.arrayBuffer())).slice(from * 16000, at * 16000), lang);
   }
+  const framesOf = new Map(); /* where the pieces of the last MP3 are */
   /** Samples from one moment of a recording, reading only that slice of the file. */
   async function sound(b, p, from, secs, dur, f) {
     f ??= p.get ? await p.get() : null; if (/\.opus$/i.test(p.path)) return Ogg.cut(f, from, secs); let buf;
+    if (f) { let m = framesOf.get(p.path); if (!m) { m = await Small.open(f); framesOf.clear(); framesOf.set(p.path, m); } const o = m.src; if (o) { const k = x => Math.max(0, Math.min(o.n, Math.round(x * o.hz / o.spf))), a = k(from), z = k(from + secs), a0 = Math.max(0, a - 12); if (z - a < 2) throw Error('That is the end of the recording'); const s = Ogg.mono(await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await o.piece(a0, z))); return { pcm: s.slice(Math.round((a - a0) * o.spf * 16000 / o.hz)), at: a * o.spf / o.hz }; } }
     if (f) buf = await f.slice(Math.floor(from / dur * f.size), Math.ceil((from + secs) / dur * f.size)).arrayBuffer();
     else { const h = await fetch(p.url, { headers: { Range: 'bytes=0-1' } }), n = +(h.headers.get('Content-Range') || '').split('/')[1] || 0; if (!n) throw Error('that part could not be read'); buf = await (await fetch(p.url, { headers: { Range: `bytes=${Math.floor(from / dur * n)}-${Math.min(n - 1, Math.ceil((from + secs) / dur * n))}` } })).arrayBuffer(); }
     return { pcm: Ogg.mono(await new OfflineAudioContext(1, 1, 16000).decodeAudioData(buf)), at: from };
@@ -168,14 +174,54 @@ const Local = (() => {
     ps = ps.filter(p => !p.subs && /\.(?:opus|mp3)$/i.test(p.f.path)); if (ps.length) ps = await Words.hand(b, ps); if (!ps.length) return; const lang = Words.lang(b); if (!await Ear.ensure(lang === 'hi' ? 'hear-hi' : 'hear')) return;
     const old = jobs.find(j => j.kind === 'subs' && j.book === b.key && j !== active); if (old) old.paths = [...new Set([...old.paths, ...ps.map(p => p.f.path)])]; else jobs.push({ kind: 'subs', name: 'Words of ' + split(b)[0], book: b.key, paths: ps.map(p => p.f.path), lang, on: true }); await keepJobs(); paint(); go1();
   }
-  setTimeout(async () => { if (!here()) return; $('making').after(el('div', { id: 'making2' })); try { jobs = await idb('kv', 'readonly', s => s.get('local-jobs')) || []; } catch { } const was = jobs.filter(j => j.on); for (const j of jobs) { j.on = false; j.state = 'paused'; } paint();
+  setTimeout(async () => { if (!here()) return; $('making').after(el('div', { id: 'making2' })); try { jobs = await idb('kv', 'readonly', s => s.get('local-jobs')) || []; } catch { } jobs = jobs.filter(j => j.kind !== 'tidy'); /* these are found again in the folder */ const was = jobs.filter(j => j.on); for (const j of jobs) { j.on = false; j.state = 'paused'; } paint();
     // what was running when the page closed carries on by itself; what you paused stays paused
     if (was.length) setTimeout(async () => { const b = await navigator.getBattery?.().catch(() => null); if (b && !b.charging && b.level < .3) return; let n = 0; for (const j of was) if (jobs.includes(j) && !j.on) { j.on = true; j.state = 'waiting'; n++; } if (n) { paint(); go1(); } }, 15000); }, 0);
   /** Recordings that moved into the folder: unfinished word jobs follow them. */
   async function moved(m) { let n = 0; for (const j of jobs) if (j.kind === 'subs') { j.paths ??= [j.path]; j.paths = j.paths.map(p => m.has(p) ? (n++, m.get(p)) : p); } if (n) await keepJobs(); }
   /** Downloaded recordings that should become small files in the audiobook folder. */
   async function shrink(files) { await navigator.storage?.persist?.(); jobs.push({ kind: 'shrink', name: files.length > 1 ? files.length + ' recordings' : files[0].name.replace(/\.[^.]+$/, '').replace(/_/g, ' '), files, on: true }); await keepJobs(); paint(); go1(); }
-  return { shrink, moved, yield: yield1, start, ask, moment, subs, listenAll, sound, saveTalks, get jobs() { return jobs; } };
+  /** An audiobook this device was making slowly goes to the laptop, from the start, so that one voice reads the whole book. */
+  async function toLaptop(j) {
+    const text = j.parts.slice(0, 2).map(p => p.paras.flat().join(' ')).join(' ').slice(0, 20000), from = langOf(j.name, text), lang = j.dir ? j.dir.split('-')[1] : from; if (!(Lap.info?.voice || []).includes(lang)) return say('The laptop has no voice for this language.');
+    try { const r = await Lap.call('api/narrate', { body: { title: j.dir ? j.name.replace(/ \((?:Hindi|English)\)$/, '') : j.name, parts: j.parts, lang, translate: !!j.dir } }); j.on = false; jobs = jobs.filter(x => x !== j); await keepJobs(); paint(); const old = (await ownFiles()).filter(f => f.path.startsWith(`Narrated ebooks/${j.name}/`)); await idb('files', 'readwrite', s => { for (const f of old) s.delete(f.path); }); store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: j.parts.length, text: !r.audio, base: r.base }]); say('The laptop makes it now. It comes to this device by itself.'); sync(); } catch (e) { say(e.message); }
+  }
+  /** Recordings that were put into the folder by hand, one job for each book. */
+  async function tidy(l) { for (const b of l) jobs.push({ kind: 'tidy', name: b.name, items: b.items.map(({ o, ...x }) => x), on: true }); paint(); go1(); }
+  return { shrink, tidy, front, moved, yield: yield1, start, ask, moment, subs, listenAll, sound, saveTalks, get jobs() { return jobs; } };
+})();
+
+/* ---------- listening to an audiobook while it is still being made ---------- */
+const Flow = (() => {
+  const bits = new Map(), open = new Map(); let wait = null; const at = () => load('flowAt', {}), stamp = t => new Date(t * 1000).toISOString().slice(11, 23);
+  const asPart = x => ({ name: x.k ? `${x.part}, piece ${x.k + 1}` : x.part, part: x.part, k: x.k, off: x.off, f: { path: `making/${x.part}-${x.k}.opus`, ext: 'opus', get: async () => x.blob }, subs: { vtt: { get: async () => x.vtt } } });
+  /** A new part begins: pieces of the one before are only kept while someone listens. */
+  const part = (n, p) => { if (!open.has(n)) bits.set(n, (bits.get(n) || []).filter(x => x.part === p)); };
+  function add(n, p, k, off, blob, cues) {
+    const l = bits.get(n) || []; bits.set(n, l); if (l.some(x => x.part === p && x.k === k)) return; const x = { part: p, k, off, blob, vtt: new Blob(['WEBVTT\n\n' + cues.map(([a, z, t]) => `${stamp(a)} --> ${stamp(z)}\n${t}\n`).join('\n')]) }; l.push(x);
+    const b = open.get(n); if (!b || b.parts.some(y => y.part === p && (y.k === k || y.whole))) return; b.parts.push(asPart(x)); if (cur?.b === b) { $('part').append(el('option', { value: b.parts.length - 1, textContent: b.parts.at(-1).name })); $('partL').hidden = $('prev').hidden = $('next').hidden = b.parts.length < 2; } next();
+  }
+  /** Goes on as soon as the next piece is there. */
+  function next() { if (!wait) return; const w = wait, b = w.b || books.find(b => b.key === w.key); if (!b || b.parts.length <= w.i || !w.first && cur && cur.b.key !== b.key) return; wait = null; openBook(b, w.i, w.t || 0, true); }
+  /** The end of the last piece that is ready. True when more is coming. */
+  function more(b, i) {
+    if (b.making ? !Local.jobs.some(j => j.name === b.making) : !load('pending', []).some(p => !p.text && !p.ref && b.kind === 'audio' && b.parts.length < p.n && (b.key === p.base || b.key === 'Narrated ebooks/' + p.name))) return false;
+    wait = b.making ? { b, i } : { key: b.key, i }; say('The next piece is being made. It goes on by itself.'); return true;
+  }
+  async function play(j) {
+    stopVoice(); let b = open.get(j.name);
+    if (!b) {
+      const base = `Narrated ebooks/${j.name}/`, own = new Map((await ownFiles()).map(f => [f.path, f])), parts = []; for (const p of j.parts) { const f = own.get(base + p.name + '.opus'), v = own.get(base + p.name + '.vtt'); if (!f) break; parts.push({ name: p.name, part: p.name, k: 0, off: 0, whole: true, f: { ...f, ext: 'opus' }, subs: v ? { vtt: v } : undefined }); }
+      b = { key: 'making/' + j.name, title: j.name, shelf: 'Being made now', kind: 'audio', making: j.name, parts }; for (const x of bits.get(j.name) || []) if (!parts.some(p => p.part === x.part)) parts.push(asPart(x)); open.set(j.name, b);
+    }
+    if (!j.on) Local.front(j); else if (Local.jobs.find(x => x.on) !== j) Local.front(j); const a = at()[j.name]; let i = 0, t = 0; if (a) { b.parts.forEach((p, n) => { if (p.part === a.part && p.off <= a.t) { i = n; t = a.t - p.off; } }); }
+    if (b.parts.length) return openBook(b, i, t, true); wait = { b, i: 0, first: true }; say('Making the first sentences. It starts in a few seconds.');
+  }
+  const stopVoice = () => { try { stop(); } catch { } };
+  setInterval(() => { if (cur?.b.making && cur.ready && !au.paused) { const p = cur.b.parts[cur.i]; store('flowAt', { ...at(), [cur.b.making]: { part: p.part, t: p.off + au.currentTime } }); } if (wait?.key) next(); }, 3000);
+  /** The book is finished: the place where you were listening goes along. */
+  function over(n, key) { const a = at(), x = a[n]; if (x) { const i = Math.max(0, (Number((x.part.match(/\d+/) || [1])[0]) || 1) - 1); prog[key] = { i, t: x.t, f: 0.01, at: Date.now() }; store('prog', prog); delete a[n]; store('flowAt', a); } if (cur?.b.making !== n) { bits.delete(n); open.delete(n); } }
+  return { part, add, more, play, over, get waiting() { return !!wait; }, forget() { wait = null; } };
 })();
 
 /* ---------- Osho talks saved inside the player, without the laptop ----------
@@ -194,24 +240,7 @@ const OshoSave = (() => {
 
 /* ---------- a downloaded MP3 becomes a small file in the audiobook folder, on this device alone ---------- */
 const Shrink = (() => {
-  const RATE = 24000, HZ = [44100, 48000, 32000], KB = { 1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], 2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] };
-  /** Where every MP3 frame starts, so pieces can be cut and joined without a gap. */
-  function frames(b) {
-    let i = b[0] === 73 && b[1] === 68 && b[2] === 51 ? 10 + (b[6] << 21 | b[7] << 14 | b[8] << 7 | b[9]) : 0, hz = 0, spf = 0; const at = [];
-    while (i + 4 < b.length) {
-      const v = b[i + 1] >> 3 & 3, kb = b[i + 2] >> 4, r = b[i + 2] >> 2 & 3; if (b[i] !== 255 || (b[i + 1] & 0xE0) !== 0xE0 || v === 1 || (b[i + 1] >> 1 & 3) !== 1 || !kb || kb === 15 || r === 3) { i++; continue; }
-      const h = HZ[r] / (v === 3 ? 1 : v === 2 ? 2 : 4), len = Math.floor((v === 3 ? 144 : 72) * KB[v === 3 ? 1 : 2][kb] * 1000 / h) + (b[i + 2] >> 1 & 1); if (hz && h !== hz || i + len + 1 < b.length && b[i + len] !== 255) { i++; continue; }
-      if (!at.length && !hz) { hz = h; spf = v === 3 ? 1152 : 576; const s = String.fromCharCode(...b.subarray(i, i + 48)); if (/Xing|Info/.test(s)) { i += len; continue; } } at.push(i); i += len;
-    }
-    at.push(Math.min(i, b.length)); return { at, hz, spf };
-  }
-  async function convert(file, tags, tell, going) {
-    const b = new Uint8Array(await file.arrayBuffer()), { at, hz, spf } = frames(b), n = at.length - 1; if (n < 20) throw Error('this is not an MP3 recording'); const w = Ogg.writer(RATE, tags), PRE = 12, STEP = Math.round(40 * hz / spf), pos = k => Math.round(k * spf * RATE / hz);
-    try {
-      for (let k = 0; k < n; k += STEP) { if (!going()) throw Error('paused'); const a = Math.max(0, k - PRE), z = Math.min(n, k + STEP), s = Ogg.mono(await new OfflineAudioContext(1, 1, RATE).decodeAudioData(b.slice(at[a], at[Math.min(n, z + 2)]).buffer)), from = pos(k) - pos(a); await w.add(s.slice(from, from + pos(z) - pos(k))); tell(z / n); }
-      const out = await w.end(); return { out, secs: w.secs };
-    } catch (e) { w.drop(); throw e; }
-  }
+  async function convert(file, tags, tell, going) { const o = await Small.open(file); return Small.make(file, o, tags, tell, going); }
   /** Name and place of a downloaded Osho talk; anything else goes to the section that fits its name. */
   function place(name) {
     const base = name.replace(/\s*\(\d+\)(?=\.mp3$)/i, ''), plain = u => { try { return decodeURIComponent(u.split('/').pop()); } catch { return ''; } };
@@ -219,7 +248,7 @@ const Shrink = (() => {
     const t = clean(base.replace(/\.[^.]+$/, '').replace(/_/g, ' ')); return { path: `${sectionOf(t)}/${t}.opus`, tags: { TITLE: t } };
   }
   async function job(j, paint, note) {
-    j.n ??= 0; for (; j.n < j.files.length; j.n++) { const f = j.files[j.n], p = place(f.name); if (books.some(b => b.parts.some(x => x.f.path === p.path))) continue; const { out } = await convert(f, p.tags, x => { j.state = `making it smaller, ${j.n + 1} of ${j.files.length}, ${Math.floor(x * 100)}%. Keep this page open`; paint(); }, () => j.on); await idb('files', 'readwrite', s => s.put(out, p.path)); await note(); await refresh(); }
+    j.n ??= 0; for (; j.n < j.files.length; j.n++) { const f = j.files[j.n], p = place(f.name); if (books.some(b => b.parts.some(x => x.f.path === p.path))) continue; const { out } = await convert(f, p.tags, x => { j.state = `making it smaller, ${j.n + 1} of ${j.files.length}, ${Math.floor(x * 100)}%. Keep this page open`; paint(); }, () => j.on); await idb('files', 'readwrite', s => s.put(out, p.path)); j.now = (j.now || 0) + out.size; await note(); await refresh(); } Work.done(j.name, Work.me(), j.files.reduce((a, f) => a + f.size, 0), j.now);
   }
   /** The window that explains the two taps. */
   function ask(b, only) {
@@ -231,7 +260,7 @@ const Shrink = (() => {
     d.append(el('div', { className: 'row sp' }, el('h2', { textContent: 'Save without the laptop' }), btn('Close', () => d.close())), el('p', { className: 'dim', textContent: 'As a small file in your audiobook folder. The Osho site only lets Chrome itself download its talks, so this takes two taps:' }), ol, row(btn('Choose the downloaded file', choose, true)), pick, el('p', { className: 'dim', textContent: 'You can delete the big download afterwards. Or keep the talk only inside this player, in its full size:' }), row(btn('Save inside the player', async () => { d.close(); try { await Local.saveTalks(b, only); say('Saving. Progress is on the main page.'); } catch (e) { say(e.message); } })));
     document.body.append(d); d.showModal();
   }
-  return { ask, job, convert, place, frames };
+  return { ask, job, convert, place };
 })();
 
 /* ---------- words made by the laptop: heard by a strong model, corrected, and kept on this device for later ---------- */
@@ -272,21 +301,26 @@ const Words = (() => {
     return [...l.slice(at + 1, at + 11), ...l.slice(Math.max(0, at - 5), at).reverse()].filter(([x, k]) => !x.parts[k].subs && can(x, x.parts[k].f));
   }
   let busy = false, line = '';
+  /** Words that were saved with the older, looser times are fetched once more. */
+  async function renew() {
+    const ks = (await idb('kv', 'readonly', s => s.getAllKeys())).filter(k => String(k).startsWith('words2/')); let n = 0;
+    for (const k of ks) { const p = k.slice(7), v = await get(p); if (!v?.done || v.v >= 2) continue; let hit = null; for (const b of books.concat(typeof OSHO === 'undefined' ? [] : OSHO)) { const x = b.parts.find(x => x.f.path === p); if (x) { hit = [b, x]; break; } } if (!hit) continue; if (++n > 12) break; const j = await Lap.call('api/words', { body: { ...what(...hit), at: 0, quiet: true }, wait: 60000 }).catch(e => { if (!Lap.info) throw e; return {}; }); if (j.done && j.v >= 2) await put(p, { p: j.pieces, done: true, v: j.v }); }
+  }
   /** Everything this device gave to the laptop comes back here as soon as it is ready. */
   async function fetchAsked() {
     const all = new Map(books.flatMap(b => b.parts.map(p => [p.f.path, [b, p]]))), keep = []; let asked = load('wordsAsked', []);
     const l = []; for (const p of asked) { const x = all.get(p); if (x?.[1].subs || (await get(p))?.done) continue; keep.push(p); if (x && l.length < 60) l.push(x); }
     if (keep.length !== asked.length) store('wordsAsked', keep); if (!l.length) return; const { list } = await Lap.call('api/ahead', { body: { later: true, list: l.map(([b, p]) => what(b, p)) } });
-    for (const [n, r] of list.entries()) if (r?.done) { const [b, p] = l[n], j = await Lap.call('api/words', { body: { ...what(b, p), at: 0, quiet: true }, wait: 60000 }); if (j.done) await put(p.f.path, { p: j.pieces, done: true }); }
+    for (const [n, r] of list.entries()) if (r?.done) { const [b, p] = l[n], j = await Lap.call('api/words', { body: { ...what(b, p), at: 0, quiet: true }, wait: 60000 }); if (j.done) await put(p.f.path, { p: j.pieces, done: true, v: j.v }); }
   }
   /** Asks the laptop to prepare the neighbours, and saves the finished ones here. */
   async function round() {
-    if (busy || !PC && document.hidden || !(Lap.info?.words || PC?.words)) return; busy = true; try { if (!PC) { await Local.yield(); await fetchAsked(); } } catch { } finally { busy = false; }
+    if (busy || !PC && document.hidden || !(Lap.info?.words || PC?.words)) return; busy = true; try { if (!PC) { await Local.yield(); await fetchAsked(); await renew(); } } catch { } finally { busy = false; }
     const w = load('wordsNear', null); if (!w) return; busy = true;
     try {
       const b = books.concat(typeof OSHO === 'undefined' ? [] : OSHO).find(x => x.key === w.key); if (!b) return; const l = [[b, Math.min(w.i, b.parts.length - 1)], ...near(b, w.i)].filter(([x, k]) => !x.parts[k].subs && can(x, x.parts[k].f)).slice(0, 16), left = []; let have = 0;
       for (const x of l) { if ((await get(x[0].parts[x[1]].f.path))?.done) have++; else left.push(x); }
-      if (left.length) { const { list } = await Lap.call('api/ahead', { body: { list: left.map(([x, k]) => what(x, x.parts[k])) } }); for (const [n, r] of list.entries()) if (!r && !left[n][0].online && twin(left[n][0].parts[left[n][1]].f.path)) mark([left[n][0].parts[left[n][1]]]); else if (r?.done) { const [x, k] = left[n], j = await Lap.call('api/words', { body: { ...what(x, x.parts[k]), at: 0, quiet: true }, wait: 60000 }); if (j.done) { await put(x.parts[k].f.path, { p: j.pieces, done: true }); have++; } } }
+      if (left.length) { const { list } = await Lap.call('api/ahead', { body: { list: left.map(([x, k]) => what(x, x.parts[k])) } }); for (const [n, r] of list.entries()) if (!r && !left[n][0].online && twin(left[n][0].parts[left[n][1]].f.path)) mark([left[n][0].parts[left[n][1]]]); else if (r?.done) { const [x, k] = left[n], j = await Lap.call('api/words', { body: { ...what(x, x.parts[k]), at: 0, quiet: true }, wait: 60000 }); if (j.done) { await put(x.parts[k].f.path, { p: j.pieces, done: true, v: j.v }); have++; } } }
       line = l.length ? `Subtitles ready offline for ${have} of ${l.length} talks and parts around the one you played last.` : ''; Linking.paint();
     } catch { } finally { busy = false; }
   }
@@ -308,7 +342,7 @@ const Live = (() => {
     while (same()) {
       try {
         const have = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, v[0]])), j = await Lap.call('api/words', { body: { ...Words.what(b, b.parts[i]), at: au.currentTime, dur: au.duration || 0, have }, wait: 60000 }); if (!same()) return; bad = 0;
-        if (Object.keys(j.pieces).length) { Object.assign(got, j.pieces); await Words.put(f.path, { p: got, done: j.done }); if (same()) put1(Words.cues(got)); } else if (j.done) await Words.put(f.path, { p: got, done: true });
+        if (Object.keys(j.pieces).length) { Object.assign(got, j.pieces); await Words.put(f.path, { p: got, done: j.done, v: j.v }); if (same()) put1(Words.cues(got)); } else if (j.done) await Words.put(f.path, { p: got, done: true, v: j.v });
         if (j.done) { state(segs.length ? '' : 'No words were heard in this recording.'); break; } if (!got[Math.floor(au.currentTime / j.size)]) state(j.error || 'The laptop is working out the words. The first ones take up to a minute.');
       } catch (e) { if (!same()) return; if (++bad > 3) { state('The laptop stopped answering. Words that are already saved stay here.'); break; } }
       await new Promise(r => setTimeout(r, 2500));
