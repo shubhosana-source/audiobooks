@@ -80,12 +80,12 @@ const Natural = (() => {
   const kept = async (v, t) => { const u = at(v, t); if (!shelf.has(u)) return null; const r = await (await caches.open('voice-saved')).match(u); if (!r) { shelf.delete(u); return null; } return { blob: await r.blob(), dur: +r.headers.get('x-dur') }; };
   const to24 = (f, rate) => { if (rate === 24000) return f; const k = rate / 24000, o = new Float32Array(Math.floor((f.length - 1) / k)); for (let i = 0; i < o.length; i++) { const x = i * k, n = x | 0; o[i] = f[n] + (f[n + 1] - f[n]) * (x - n); } return o; };
   /* The laptop's larger voice, whenever the laptop is linked. Made there, played here, and kept here for later. Names start with L_. */
-  let lapRest = 0; const lapOn = () => !near && typeof Lap !== 'undefined' && !PC && !!Lap.info?.say && Date.now() > lapRest, lapV = (id, deva) => 'L_' + fit(id?.startsWith('qd') ? deva ? 'hm_omega' : 'am_fenrir' : id?.[0] === 'q' ? (id[1] === 'm' ? 'am_michael' : 'af_heart') : id || 'af_heart', deva);
+  let lapRest = 0, hurry = false; const lapOn = () => !near && typeof Lap !== 'undefined' && !PC && !!Lap.info?.say && Date.now() > lapRest, lapV = (id, deva) => 'L_' + fit(id?.startsWith('qd') ? deva ? 'hm_omega' : 'am_fenrir' : id?.[0] === 'q' ? (id[1] === 'm' ? 'am_michael' : 'af_heart') : id || 'af_heart', deva);
   /** When a sentence goes on after this piece, the silence at its end is removed, so only a full stop sounds like one. */
   const ENDS = /[.!?:\u0964\u0965\u2026]["'\u201d\u2019)\]]*$/, tail = (f, t, rate = 24000) => { if (ENDS.test(t.trim())) return f; let n = f.length; while (n > rate * .1 && Math.abs(f[n - 1]) < .011) n--; return f.slice(0, Math.min(f.length, n + (rate * .05 | 0))); };
   async function lapPcm(text, v) {
     const job = (async () => { const { ids } = await qpost({ ids: true, text }), clips = []; for (const x of ids) clips.push(new Int16Array(await (await Lap.call('api/say', { body: { ids: x, voice: v.slice(2) }, raw: true, wait: 20000 })).arrayBuffer())); const f = new Float32Array(clips.reduce((n, c) => n + c.length, 0)); let k = 0; for (const c of clips) for (const x of c) f[k++] = x / 32768; if (!f.length) throw Error('The laptop voice gave no sound'); return tail(f, text); })();
-    let late; return Promise.race([job, new Promise((_, bad) => late = setTimeout(() => bad(Error('The laptop is too slow just now')), 7000 + text.length * 25))]).finally(() => clearTimeout(late));
+    let late; return Promise.race([job, new Promise((_, bad) => late = setTimeout(() => bad(Error('The laptop is too slow just now')), hurry ? 1800 : 7000 + text.length * 25))]).finally(() => clearTimeout(late));
   }
   const wav24 = f => { const h = new DataView(new ArrayBuffer(44)), s = (o, t) => [...t].forEach((c, i) => h.setUint8(o + i, c.charCodeAt(0))), n = f.length * 2; s(0, 'RIFF'); h.setUint32(4, 36 + n, true); s(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, 24000, true); h.setUint32(28, 48000, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); s(36, 'data'); h.setUint32(40, n, true); return new Blob([h.buffer, Int16Array.from(f, x => Math.max(-1, Math.min(1, x)) * 32767)], { type: 'audio/wav' }); };
   const keepClip = async (v, text, f, dur) => { const w = Ogg.writer(24000); await w.add(f); const b = await w.end(), k = at(v, text); await (await caches.open('voice-saved')).put(k, new Response(b, { headers: { 'content-type': 'audio/ogg', 'x-dur': dur } })); shelf.add(k); return b.size; };
@@ -93,7 +93,7 @@ const Natural = (() => {
   async function lapMake(text, v) {
     const hit = await kept(v, text); if (hit) return { ...hit, by: 'laptop, saved here' };
     try { const f = await lapPcm(text, v), dur = f.length / 24000; if (window.AudioEncoder && typeof Ogg !== 'undefined') keepClip(v, text, f, dur).catch(() => { }); return { blob: wav24(f), dur, by: 'your laptop' }; }
-    catch (e) { lapRest = Date.now() + 20000; if (!/slow/.test(e.message)) Lap.info = null; const q = nowQ(/fenrir|omega/.test(v) ? 'qd' + (DEVA.test(text) ? '_hi' : '_en') : qFor(v.slice(2), DEVA.test(text))); if (!qSaved().includes(q)) throw e; await qGet(q); return { ...await qpost({ text, voice: q }), by: 'this device' }; }
+    catch (e) { lapRest = Date.now() + (hurry ? 90000 : 20000); if (!/slow/.test(e.message)) Lap.info = null; const q = nowQ(/fenrir|omega/.test(v) ? 'qd' + (DEVA.test(text) ? '_hi' : '_en') : qFor(v.slice(2), DEVA.test(text))); if (!qSaved().includes(q)) throw e; await qGet(q); return { ...await qpost({ text, voice: q }), by: 'this device' }; }
   }
   let tag = null; const who = t => { if (typeof PC === 'undefined' || document.hidden && !t) return; if (!tag) { tag = document.createElement('div'); tag.id = 'whoSpeaks'; tag.style.cssText = 'position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:60;padding:3px 12px;border-radius:99px;font-size:13px;background:var(--panel,#fff);color:var(--dim,#555);border:1px solid var(--line,#ddd);pointer-events:none'; document.body.append(tag); } clearTimeout(who.t); if (t) { tag.hidden = false; tag.textContent = 'Voice: ' + t; } else who.t = setTimeout(() => tag.hidden = true, 1500); };
   const KEY = 'natural-2', syn = window.speechSynthesis, out = new Audio(), DEVA = /[\u0900-\u097F]/;
@@ -193,9 +193,11 @@ const Natural = (() => {
     use(v) { voice = v || null; no = false; },
     /** One sentence as raw sound, for making audiobook files. */
     tail,
-    async clip(text, v) { if (v[0] === 'L') try { return await lapPcm(text, v); } catch (e) { lapRest = Date.now() + 20000; v = nowQ(/fenrir|omega/.test(v) ? 'qd' + (DEVA.test(text) ? '_hi' : '_en') : qFor(v.slice(2), DEVA.test(text))); if (!qSaved().includes(v)) throw e; } if (v[0] === 'q') { await qGet(v); const r = await qpost({ text, voice: v, raw: true }); return to24(r.pcm, r.rate); } await load(); const a = await post({ text, voice: v }); return Float32Array.from(new Int16Array(await a.blob.arrayBuffer(), 44), x => x / 32768); },
+    async clip(text, v) { if (v[0] === 'L') try { return await lapPcm(text, v); } catch (e) { lapRest = Date.now() + (hurry ? 90000 : 20000); v = nowQ(/fenrir|omega/.test(v) ? 'qd' + (DEVA.test(text) ? '_hi' : '_en') : qFor(v.slice(2), DEVA.test(text))); if (!qSaved().includes(v)) throw e; } if (v[0] === 'q') { await qGet(v); const r = await qpost({ text, voice: v, raw: true }); return to24(r.pcm, r.rate); } await load(); const a = await post({ text, voice: v }); return Float32Array.from(new Int16Array(await a.blob.arrayBuffer(), 44), x => x / 32768); },
     prep(u) { const v = plan(Object.assign(u, { quiet: true })).natural; if (v?.[0] === 'q' || v?.[0] === 'L') return void make(u.text, v).catch(() => { }); if (v && loading) loading.then(() => make(u.text, v)).catch(() => {}); },
     speak(u) { queue.push(u); pump(); },
+    /** In a conversation a quick answer matters more than the laptop's finer voice. */
+    set hurry(v) { hurry = v; },
     cancel() { run++; queue = []; busy = false; out.pause(); syn?.cancel(); drop?.(); drop = null; }
   };
 })();

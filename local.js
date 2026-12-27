@@ -2,14 +2,21 @@
 /* Everything the phone and tablet can do by themselves, without the laptop: listen, translate, and make audiobook files. */
 const Ear = (() => {
   const KEY = 'ear-1', WHAT = { cmd: 'Set up quick offline listening for commands? It downloads about 70 MB once, then works without internet. Use Wi-Fi.', 'hear-hi': 'Set up listening in Hindi? It downloads about 250 MB once, then works offline. Use Wi-Fi.', hear: 'Set up private listening? It downloads about 77 MB once. After that your voice is understood on this device, also offline.', 'en-hi': 'Set up English to Hindi translation? It downloads about 110 MB once, then works offline.', 'hi-en': 'Set up Hindi to English translation? It downloads about 110 MB once, then works offline.' };
-  let task = null, n = 0, tell = () => { }; const wait = new Map(), saved = k => load(KEY, []).includes(k);
+  let n = 0, tell = () => { }; const saved = k => load(KEY, []).includes(k);
+  // Commands have their own listener, so they never wait behind the subtitles of a book.
+  const lanes = { quick: { task: null, wait: new Map() }, long: { task: null, wait: new Map() } };
+  const drop = (l, why) => { l.task?.terminate(); l.task = null; for (const w of l.wait.values()) w[1](Error(why)); l.wait.clear(); };
   function post(m, move) {
-    if (!task) { task = new Worker('ear-task.js', { type: 'module' }); task.onmessage = e => { const m = e.data; if (m.progress != null) return tell(Math.round(m.progress * 100)); const w = wait.get(m.id); wait.delete(m.id); m.error ? w[1](Error(m.error)) : w[0](m); }; task.onerror = () => { for (const w of wait.values()) w[1](Error('This needs internet the first time')); wait.clear(); task.terminate(); task = null; }; }
-    return new Promise((ok, no) => { const id = ++n; wait.set(id, [ok, no]); task.postMessage({ ...m, id }, move || []); });
+    const l = lanes[m.kind === 'cmd' ? 'quick' : 'long'];
+    if (!l.task) { l.task = new Worker('ear-task.js', { type: 'module' }); l.task.onmessage = e => { const m = e.data; if (m.progress != null) return tell(Math.round(m.progress * 100)); const w = l.wait.get(m.id); l.wait.delete(m.id); m.error ? w?.[1](Error(m.error)) : w?.[0](m); }; l.task.onerror = () => drop(l, 'This needs internet the first time'); }
+    return new Promise((ok, no) => { const id = ++n; l.wait.set(id, [ok, no]); l.task.postMessage({ ...m, id }, move || []); });
   }
   async function ensure(k = 'hear', note = say, agreed) { if (!saved(k)) { if (!agreed && !confirm(WHAT[k])) return false; tell = p => note(`Downloading: ${p}%`); await navigator.storage?.persist?.(); } await post({ kind: k, load: true }); tell = () => { }; store(KEY, [...new Set([...load(KEY, []), k])]); return true; }
-  return { saved, ensure, rest() { task?.terminate(); task = null; for (const w of wait.values()) w[1](Error('stopped')); wait.clear(); }, offline: lang => saved(lang === 'hi' ? 'hear-hi' : 'cmd') || lang !== 'hi' && saved('hear'), async hear(pcm, lang, times) { const r = await post({ kind: lang === 'hi' ? 'hear-hi' : !times && saved('cmd') ? 'cmd' : 'hear', pcm, lang, times }, [pcm.buffer]); return times ? r.chunks || [] : r.text.trim().replace(/^[\[(][^\])]*[\])]$/, ''); }, raw: post, async translate(texts, dir) { return (await post({ kind: dir, texts })).texts; } };
+  return { saved, ensure, rest() { drop(lanes.long, 'stopped'); }, offline: lang => saved(lang === 'hi' ? 'hear-hi' : 'cmd') || lang !== 'hi' && saved('hear'), async hear(pcm, lang, times) { const r = await post({ kind: lang === 'hi' ? 'hear-hi' : !times && saved('cmd') ? 'cmd' : 'hear', pcm, lang, times }, [pcm.buffer]); return times ? r.chunks || [] : r.text.trim().replace(/^[\[(][^\])]*[\])]$/, ''); }, raw: post, async translate(texts, dir) { return (await post({ kind: dir, texts })).texts; } };
 })();
+
+/** Work in the background waits while someone is talking to the assistant, at most a minute. */
+const calm = async () => { for (let i = 0; i < 240 && typeof Talk !== 'undefined' && Talk.engaged(); i++) await new Promise(r => setTimeout(r, 250)); };
 
 /* ---------- Ogg Opus: writing small audiobook files, and cutting a piece out of a long one ---------- */
 const Ogg = (() => {
@@ -86,7 +93,7 @@ const Local = (() => {
           const src = q.join(' ').length;
           for (const t of lines) {
             if (!j.on) throw Error('paused'); const v = Natural.plan({ text: t, lang: hi(t) ? 'hi' : 'en', natural: j.voice || (Natural.handheld ? hi(t) ? 'qd_hi' : 'qd_en' : 'af_heart') }).natural; if (!v) throw Error('no voice for this language on this device');
-            const f = await Natural.clip(t, v), s = w.secs, clip = Natural.tail(f, t), rest = new Float32Array(24000 * (FULL.test(t) ? .16 : /[,;\u2014]$/.test(t) ? .06 : .02)); await w.add(clip); bit ??= { w: Ogg.writer(24000), cues: [], off: s }; const s2 = bit.w.secs; await bit.w.add(clip); bit.cues.push([s2, bit.w.secs, t]); await bit.w.add(rest); chars += t.length; cues.push(`${vt(s)} --> ${vt(w.secs)}\n${t}\n`); await w.add(rest); if (FULL.test(t) && chars >= (k0 < 2 ? 170 : k0 < 4 ? 320 : 600)) await cutBit();
+            await calm(); const f = await Natural.clip(t, v), s = w.secs, clip = Natural.tail(f, t), rest = new Float32Array(24000 * (FULL.test(t) ? .16 : /[,;\u2014]$/.test(t) ? .06 : .02)); await w.add(clip); bit ??= { w: Ogg.writer(24000), cues: [], off: s }; const s2 = bit.w.secs; await bit.w.add(clip); bit.cues.push([s2, bit.w.secs, t]); await bit.w.add(rest); chars += t.length; cues.push(`${vt(s)} --> ${vt(w.secs)}\n${t}\n`); await w.add(rest); if (FULL.test(t) && chars >= (k0 < 2 ? 170 : k0 < 4 ? 320 : 600)) await cutBit();
             const k = src * t.length / (lines.join('').length || 1); done += k; fresh += k; const left = (Date.now() - t0) / fresh * (total - done) / 60000; j.state = `${Math.floor(done / total * 100)}%, ${p.name} of ${j.parts.length}` + (fresh > 600 ? `, about ${left < 90 ? Math.max(1, Math.round(left)) + ' min' : (left / 60).toFixed(1) + ' hours'} left` : '') + '. Keep this page open'; paint();
           }
           await w.add(new Float32Array(24000 * .35));
@@ -106,7 +113,7 @@ const Local = (() => {
   /** The laptop hears far better than this device, so it helps whenever it is connected. */
   async function best(pcm, lang) {
     if (Lap.info?.words) try { return (await Lap.call('api/listen', { body: Int16Array.from(pcm, x => Math.max(-1, Math.min(1, x)) * 32767).buffer, type: 'application/octet-stream', head: { 'X-Lang': lang }, wait: 120000 })).chunks; } catch { }
-    const l = await Ear.hear(pcm, lang, true); if (lang === 'hi') for (const x of l) x.text = await Words.tidy(x.text); return l;
+    await calm(); const l = await Ear.hear(pcm, lang, true); if (lang === 'hi') for (const x of l) x.text = await Words.tidy(x.text); return l;
   }
   async function listen1(j, path, which) {
     const f = books.flatMap(b => b.parts.map(p => p.f)).find(f => f.path === path); if (!f) throw Error('the recording is not in the library now'); const file = await f.get(), cues = j.cues || []; j.dur ||= await Auto.dur(file); if (!j.dur) throw Error('the recording could not be opened'); let at = j.at || 0; const from = at, t0 = Date.now();
@@ -354,7 +361,7 @@ const Live = (() => {
   function gap(t) { for (const m of [...map].sort((a, b) => a.a - b.a)) if (m.a <= t + .5 && m.z > t) t = m.z; return t; }
   async function piece(b, f, at, dur) {
     if (how(b, f) === 'laptop') { const j = await Lap.call('api/moment', { body: { at: Math.min(at + 14, dur), ...(b.online ? { osho: f.path } : { path: f.path }) }, wait: 120000 }), ls = (j.text || '').match(/[^.!?\u0964]+[.!?\u0964]*\s*/g) || [], n = (j.text || '').length || 1; let s = at; return { z: at + 14, c: ls.map(t => { const e = s + 14 * t.length / n, r = [s, e, t.trim()]; s = e; return r; }).filter(r => r[2]) }; }
-    const c = await Local.sound(b, f, at, 28, dur), l = await Ear.hear(c.pcm, lang(b), true); let z = Math.min(dur, at + 27); const out = [];
+    await calm(); const c = await Local.sound(b, f, at, 28, dur), l = await Ear.hear(c.pcm, lang(b), true); let z = Math.min(dur, at + 27); const out = [];
     for (const [i, x] of l.entries()) { const [a, y] = x.timestamp, s = c.at + a, e = y == null ? null : c.at + y; if (i === l.length - 1 && l.length > 1 && s - at > 12 && at + 28 < dur) { z = s; break; } if (s < at - .4 || !x.text.trim()) continue; out.push([s, Math.min(e ?? s + 5, dur), lang(b) === 'hi' ? await Words.tidy(x.text.trim()) : x.text.trim()]); }
     return { z: Math.max(z, at + 5), c: out };
   }
