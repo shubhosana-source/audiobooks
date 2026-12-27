@@ -274,7 +274,7 @@ async function refresh(){
   const got=[],shut=[];
   for(const[i,h]of dirs.entries()){if(await h.queryPermission({mode:'read'})!=='granted'){shut.push(h);continue}try{await walk(h,i?h.name+'/':'',got)}catch{say('Could not read '+h.name)}}
   // While Android keeps the folder shut, the library is shown from memory. The folder is asked for only when one of its books is opened.
-  const known=shut.length?load('libPaths',[]).filter(p=>!got.some(f=>f.path===p)&&!own.some(f=>f.path===p)).map(path=>({path,shut:true,get:async()=>{throw Error('Android has shut the folder. Open one of its books once.')}})):[];if(!shut.length&&got.length)store('libPaths',got.map(f=>f.path));
+  const known=shut.length?load('libPaths',[]).filter(p=>!got.some(f=>f.path===p)&&!own.some(f=>f.path===p)).map(path=>({path,shut:true,get:()=>locked.length?Promise.reject(Error('Android has shut the folder. Open one of its books once.')):Shelve.read(path)})):[];if(!shut.length&&got.length)store('libPaths',got.map(f=>f.path));
   locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c)}});build(got.concat(known,picked,own));later(()=>Auto.check().catch(()=>{}));
   const s=$('start');s.textContent='';s.hidden=picked.length>0||dirs.length>0&&!shut.length||known.length>0;
   if(shut.length){s.append(el('h2',{textContent:'Open your library'}),el('p',{className:'dim',textContent:'Android asks you to allow the folder again after the app has been closed.'}),el('button',{className:'pri',textContent:'Open '+shut.map(h=>h.name).join(' and '),onclick:unlock}))}
@@ -365,7 +365,7 @@ function save(){if(!cur||!cur.ready)return;const{b,i}=cur;let t,f;
   if(b.kind==='audio'){t=au.currentTime;f=(i+(au.duration?t/au.duration:0))/b.parts.length}else{t=si<0?0:si;f=segs.length?t/segs.length:0}
   prog[b.key]={i,t,f,at:Date.now()};store('prog',prog)}
 async function openBook(b,i,t,autoplay){
-  if(b.parts[i??prog[b.key]?.i??0]?.f.shut&&locked.length){if(!await unlock()){say('To play this, Android needs you to press Allow.');return}b=books.find(x=>x.key===b.key)||b}
+  if(b.parts[i??prog[b.key]?.i??0]?.f.shut&&locked.length){try{for(const h of locked)await Shelve.ask(h)}catch{}for(const h of locked)if(await h.queryPermission({mode:'read'})!=='granted'){say('To play this, Android needs you to press Allow.');return}locked=[];setTimeout(()=>refresh().then(()=>Tidy.scan()),4000)}/* the book opens at once; the folder is read again afterwards */
   if(cur&&cur.b===b&&i===undefined){$('player').hidden=false;return}
   save();stop();Live.stop();Flow.forget();const my=++opening,p=prog[b.key]||{};i=Math.min(i??p.i??0,b.parts.length-1);t=t??p.t??0;
   if(OshoSave.move1(b,i,t,autoplay))return;
