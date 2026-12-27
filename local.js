@@ -58,12 +58,13 @@ const Ogg = (() => {
 const Local = (() => {
   let jobs = [], active = null, lock = null, ear = null; const here = () => !PC, keepJobs = () => idb('kv', 'readwrite', s => s.put(jobs, 'local-jobs')).catch(() => { }), put = (p, b) => idb('files', 'readwrite', s => s.put(b, p)), hasFile = p => idb('files', 'readonly', s => s.getKey(p));
   const vt = t => [t / 3600, t % 3600 / 60].map(x => String(Math.floor(x)).padStart(2, '0')).join(':') + ':' + (t % 60).toFixed(3).padStart(6, '0'), hi = t => /[\u0900-\u097F]/.test(t);
-  let opened = false;
+  let opened = false, openQ = false;
   function paint() {
     const box = $('making2'); if (!box) return; box.textContent = '';
     const still = jobs.filter(j => j !== active && !j.on), fold = still.length > 1 ? el('details', { open: opened, ontoggle: e => { opened = e.target.open; } }, el('summary', { textContent: `${still.length} unfinished, paused` })) : null; if (fold) fold.id = 'stillJobs';
-    for (const j of jobs) (fold && still.includes(j) ? fold : box).append(el('div', { className: 'row sp hit' }, el('span', {}, `${j.name}: ${j.state || 'waiting'}`, el('br'), Work.line(Work.me(), j.was || (j.items || j.files || []).reduce((a, x) => a + (x.size || 0), 0), j.now)), row(!j.kind ? btn('Play', () => Flow.play(j)) : '', !j.kind && Lap.info?.voice?.length ? btn('Use the laptop', () => toLaptop(j), true) : '', j !== active && !j.on ? btn('Continue', () => { j.on = true; j.state = 'waiting'; paint(); go1(); }, true) : '', btn(j === active ? 'Pause' : 'Remove', () => { if (j === active) { j.on = false; j.state = 'pausing'; } else { jobs = jobs.filter(x => x !== j); if (j.kind === 'tidy') Tidy.skip(j); } keepJobs(); paint(); }))));
-    if (fold) box.append(fold);
+    const wait = jobs.filter(j => j !== active && j.on && j.kind === 'tidy'), gb = wait.reduce((a, j) => a + j.items.reduce((n, x) => n + x.size, 0), 0), line = wait.length > 1 ? el('details', { open: openQ, ontoggle: e => { openQ = e.target.open; } }, el('summary', { textContent: `${wait.length} more to shrink, ${gb < 1e9 ? Math.round(gb / 1e6) + ' MB' : (gb / 1e9).toFixed(1) + ' GB'}` })) : null; if (line) line.id = 'waitJobs';
+    for (const j of jobs) (fold && still.includes(j) ? fold : line && wait.includes(j) ? line : box).append(el('div', { className: 'row sp hit' }, el('span', {}, `${j.name}: ${j.state || 'waiting'}`, el('br'), Work.line(Work.me(), j.was || (j.items || j.files || []).reduce((a, x) => a + (x.size || 0), 0), j.now)), row(!j.kind ? btn('Play', () => Flow.play(j)) : '', !j.kind && Lap.info?.voice?.length ? btn('Use the laptop', () => toLaptop(j), true) : '', j !== active && !j.on ? btn('Continue', () => { j.on = true; j.state = 'waiting'; paint(); go1(); }, true) : '', btn(j === active ? 'Pause' : 'Remove', () => { if (j === active) { j.on = false; j.state = 'pausing'; } else { jobs = jobs.filter(x => x !== j); if (j.kind === 'tidy') Tidy.skip(j); } keepJobs(); paint(); }))));
+    if (line) box.append(line); if (fold) box.append(fold);
   }
   /** Works through the waiting books one by one. Finished parts are kept, so it can stop and continue at any time. */
   async function go1() {
