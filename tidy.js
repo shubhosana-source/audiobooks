@@ -5,13 +5,13 @@
 const Small = (() => {
   const RATE = 24000, HZ = [44100, 48000, 32000], KB = { 1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], 2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] }, AHZ = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
   const bytes = async (f, a, z) => new Uint8Array(await f.slice(Math.max(0, a), Math.min(f.size, z)).arrayBuffer()), str = (b, i, n) => String.fromCharCode(...b.subarray(i, i + n)), u32 = (b, i) => (b[i] * 16777216) + (b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]), u64 = (b, i) => u32(b, i) * 4294967296 + u32(b, i + 4);
-  const tag = (t, b, enc) => new TextDecoder(enc || 'utf-8').decode(b).replace(/\0+$/g, '').trim();
+  const tag = (t, b, enc) => new TextDecoder(enc === 'utf-16' && b[0] === 0xFE && b[1] === 0xFF ? 'utf-16be' : enc || 'utf-8').decode(b).replace(/[\0\uFEFF\uFFFE]/g, '').trim();
   /** A window over the file that moves along; reads in big steps. */
   function reader(f, STEP = 4 << 20) { let b = new Uint8Array(0), at = 0; return { size: f.size, has: (p, n) => p >= at && p + n <= at + b.length, async need(p, n) { b = await bytes(f, p, p + Math.max(n, STEP)); at = p; }, get b() { return b; }, get at() { return at; } }; }
   const id3 = b => b[0] === 73 && b[1] === 68 && b[2] === 51 ? 10 + (b[6] << 21 | b[7] << 14 | b[8] << 7 | b[9]) : 0;
   async function id3tags(f) {
     const h = await bytes(f, 0, 10), end = id3(h), o = {}; if (!end) return o; const b = await bytes(f, 0, Math.min(end, 300000)), v4 = h[3] === 4; if (h[3] < 3) return o;
-    for (let i = 10; i + 11 < b.length;) { const k = str(b, i, 4); if (!/^[A-Z0-9]{4}$/.test(k)) break; const n = v4 ? b[i + 4] << 21 | b[i + 5] << 14 | b[i + 6] << 7 | b[i + 7] : u32(b, i + 4), t = { TIT2: 'title', TALB: 'album', TPE1: 'artist' }[k]; if (t) o[t] = tag(k, b.subarray(i + 11, i + 10 + n), ['iso-8859-1', 'utf-16', 'utf-16be', 'utf-8'][b[i + 10]]); i += 10 + n; } return o;
+    for (let i = 10; i + 11 < b.length;) { const k = str(b, i, 4); if (!/^[A-Z0-9]{4}$/.test(k)) break; const n = v4 ? b[i + 4] << 21 | b[i + 5] << 14 | b[i + 6] << 7 | b[i + 7] : u32(b, i + 4), t = { TIT2: 'title', TALB: 'album', TPE1: 'artist' }[k]; if (t) o[t] = tag(k, b.subarray(i + 11, i + 10 + n), ['iso-8859-1', 'utf-16', 'utf-16be', 'utf-8'][b[i + 10]]); i += 10 + n; } if (o.album && o.album === o.artist) delete o.album, delete o.artist; return o; // download apps write the name of the channel into both
   }
   /** Where every MP3 or AAC frame starts. */
   async function framed(f, aac) {
@@ -107,7 +107,7 @@ const Small = (() => {
 /* ---------- finding new files in the folder and putting them in their place ---------- */
 const Tidy = (() => {
   const SOUND = /\.(?:mp3|m4a|m4b|mp4|aac|wav|flac|ogg|oga|opus|webm|mkv|wma|amr|3gp)$/i, TEXT = /\.(?:epub|pdf|txt)$/i, SUBS = /\.(?:vtt|srt|lrc)$/i, FAT = 46, isOn = () => load('tidy', false) === true, mb = n => n < 1e9 ? Math.max(1, Math.round(n / 1e6)) + ' MB' : (n / 1e9).toFixed(1) + ' GB';
-  let busy = false, found = [], sizes = {}; const mark = (p, n) => p + '|' + n, seen = () => new Set(load('tidySeen', [])), note = (...m) => store('tidySeen', [...new Set([...load('tidySeen', []), ...m])].slice(-6000)), noext = p => p.replace(/\.[^.\/]+$/, '');
+  let busy = false, found = [], sizes = {}, info = '', need = false; const off = new Set(); const mark = (p, n) => p + '|' + n, seen = () => new Set(load('tidySeen', [])), note = (...m) => store('tidySeen', [...new Set([...load('tidySeen', []), ...m])].slice(-6000)), noext = p => p.replace(/\.[^.\/]+$/, '');
   /** Drops what download sites add to a name: channel, quality, codes, "full audiobook". */
   function nice(name) {
     let s = name; try { s = decodeURIComponent(s); } catch { } const was = clean(s.replace(/_/g, ' ')); const J = 'full|complete|unabridged|audio ?books?|audio|book|free|with|text|subtitles?|read ?along|hd|hq|4k|official|video|in|english|hindi|version|by|remastered', junk = new RegExp(`^(?:(?:${J})\\b[\\s-]*)+$`, 'i');
@@ -124,8 +124,9 @@ const Tidy = (() => {
   }
   const tops = () => new Set(['Other books', ...SECTIONS.map(s => s[0].split('/')[0])]);
   /** All files that were put here by hand: too big, or not in a section. */
+  let total = 0;
   async function look() {
-    await sectionsReady; const all = []; await walk(dirs[0], '', all); const T = tops(), s = seen(), first = !load('tidySeed', 0), out = [], ok = [], names = new Set(all.map(f => f.path)); if (T.size < 3) return [];
+    await sectionsReady; const all = []; await walk(dirs[0], '', all); const T = tops(), s = seen(), first = !load('tidySeed', 0), out = [], ok = [], names = new Set(all.map(f => f.path)); total = all.length; if (T.size < 3) throw Error('the section names are missing');
     for (const f of all) {
       const p = f.path, loose = !p.includes('/') || !T.has(p.split('/')[0]), snd = SOUND.test(p); if (!snd && !(loose && TEXT.test(p))) continue; if (!loose && /\.opus$/i.test(p) && (first || s.has(p))) { if (first) ok.push(p); continue; }
       let file; try { file = await f.get(); } catch { continue; } const m = mark(p, file.size); if (s.has(m) || !file.size) continue; if (sizes[p] !== file.size) { sizes[p] = file.size; again(); continue; } // still being copied
@@ -135,7 +136,7 @@ const Tidy = (() => {
     if (ok.length) note(...ok); store('tidySeed', 1); return out;
   }
   const inUse = x => !!cur && !au.paused && cur.b.parts[cur.i]?.f.path === x.path; // what plays now waits its turn
-  let timer = 0; const again = () => { clearTimeout(timer); timer = setTimeout(scan, 6000); };
+  let timer = 0; const again = () => { again.on = true; clearTimeout(timer); timer = setTimeout(() => { again.on = false; scan(); }, 6000); };
   /** Gives every file its new place. Files of one folder, and numbered parts of one book, stay together. */
   async function plan(l) {
     const sets = new Map(), stem = x => nice(x).replace(NUM, '').trim(), add = (k, x) => (sets.get(k) || sets.set(k, []).get(k)).push(x), loose = l.filter(x => x.loose && !x.path.includes('/'));
@@ -151,14 +152,17 @@ const Tidy = (() => {
   }
   const open1 = () => !PC && dirs.length && !locked.includes(dirs[0]);
   async function scan() {
-    if (busy || !open1() || document.hidden || !await Shelve.can(dirs[0])) return; busy = true;
-    try { const mine = new Set(Local.jobs.filter(j => j.kind === 'tidy').flatMap(j => j.items.map(x => x.path))), l = (await look()).filter(x => !mine.has(x.path) && !inUse(x)); found = l.length ? await plan(l) : []; if (isOn()) { const go2 = found.map(b => ({ ...b, items: b.items.filter(x => x.kind !== 'video') })).filter(b => b.items.length); found = found.map(b => ({ ...b, items: b.items.filter(x => x.kind === 'video') })).filter(b => b.items.length); if (go2.length) await Local.tidy(go2); } } catch (e) { console.warn('tidy', e); } finally { busy = false; paint(); }
+    if (busy || document.hidden) return; need = !!open1() && !await Shelve.can(dirs[0]); if (!open1() || need) { info = need ? 'The folder can be read, but not changed, so nothing can be made smaller yet.' : 'Your folder is not open yet.'; return paint(); } busy = true; const t0 = Date.now(); info = 'Looking through your folder now.'; paint();
+    try { const mine = new Set(Local.jobs.filter(j => j.kind === 'tidy').flatMap(j => j.items.map(x => x.path))), l = (await look()).filter(x => !mine.has(x.path) && !inUse(x)); found = l.length ? await plan(l) : []; if (isOn()) { const go2 = found.map(b => ({ ...b, items: b.items.filter(x => x.kind !== 'video') })).filter(b => b.items.length); found = found.map(b => ({ ...b, items: b.items.filter(x => x.kind === 'video') })).filter(b => b.items.length); if (go2.length) await Local.tidy(go2); } const n = Local.jobs.filter(j => j.kind === 'tidy').length; info = `Last look ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}: ${total} files, ${found.length ? 'new ones found' : timer && Object.keys(sizes).length && again.on ? 'new ones are being checked' : n ? 'new ones are being made small' : 'nothing new'}. It took ${Math.max(1, Math.round((Date.now() - t0) / 1000))} seconds.`; } catch (e) { console.warn('tidy', e); info = 'The last look did not work: ' + e.message; } finally { busy = false; paint(); }
   }
+  const line = el('p', { className: 'dim', style: 'margin:8px 0 0' }), allow = btn('Allow changes', async () => { try { await dirs[0].requestPermission({ mode: 'readwrite' }); } catch { } scan(); }, true); allow.hidden = true;
   function paint() {
-    const c = $('tidyC'); if (!c) return; c.replaceChildren(); c.hidden = !found.length; if (!found.length) return; const xs = found.flatMap(b => b.items), vid = xs.some(x => x.kind === 'video'), all = xs.reduce((a, x) => a + x.size, 0);
-    c.append(el('h2', { textContent: xs.length > 1 ? `${xs.length} new files in your folder` : 'New in your folder' }), ...found.slice(0, 6).map(b => el('p', { textContent: `${b.name}${b.items.length > 1 ? ', ' + b.items.length + ' parts' : ''} (${mb(b.items.reduce((a, x) => a + x.size, 0))}), goes to ${b.sec}` })), found.length > 6 ? el('p', { textContent: `and ${found.length - 6} more` }) : '',
-      el('p', { className: 'dim', textContent: `This device makes them small, gives them clean names and sorts them. Each big file (${mb(all)} together) is deleted only after its small copy is saved and checked.${vid ? ' There are videos among them: only their sound is kept.' : ''}${isOn() ? '' : ' After this, new recordings are done by themselves.'} A title the player does not know is looked up in the free Open Library.` }),
-      row(btn(xs.length > 1 ? 'Shrink and sort them' : 'Shrink and sort it', async () => { const l = found; found = []; store('tidy', true); box.checked = true; paint(); await Local.tidy(l); say('Started. Keep this page open.'); }, true), btn('Leave them', () => { note(...xs.map(x => mark(x.path, x.size))); found = []; paint(); })));
+    line.textContent = info; allow.hidden = !need; const c = $('tidyC'); if (!c) return; c.replaceChildren(); c.hidden = !found.length; if (!found.length) return; const xs = found.flatMap(b => b.items), vid = xs.some(x => x.kind === 'video'), all = xs.reduce((a, x) => a + x.size, 0);
+    const on = () => found.filter(b => !off.has(b.items[0].path)), go = btn('', async () => { const l = on(); found = found.filter(b => !l.includes(b)); if (!found.length) { store('tidy', true); box.checked = true; } paint(); await Local.tidy(l); say('Started. Keep this page open.'); }, true), all1 = btn('', () => { const none = !on().length; off.clear(); if (!none) for (const b of found) off.add(b.items[0].path); paint(); });
+    const sum = () => { const l = on(), n = l.flatMap(b => b.items).length; go.disabled = !n; go.textContent = !n ? 'Tick a book first' : xs.length < 2 ? 'Shrink and sort it' : `Shrink and sort ${n} (${mb(l.flatMap(b => b.items).reduce((a, x) => a + x.size, 0))})`; all1.textContent = l.length ? 'Untick all' : 'Tick all'; all1.hidden = found.length < 2; }; sum();
+    c.append(el('h2', { textContent: xs.length > 1 ? `${xs.length} new files in your folder` : 'New in your folder' }), el('div', { style: 'max-height:46vh;overflow:auto;margin:10px 0' }, ...found.map(b => { const k = b.items[0].path, l = el('label', { className: 'row', style: 'margin:0 0 12px;gap:12px;flex-wrap:nowrap;align-items:flex-start' }, el('input', { type: 'checkbox', checked: !off.has(k), style: 'flex:none;margin-top:4px', onchange: e => { off[e.target.checked ? 'delete' : 'add'](k); sum(); } }), el('span', { style: 'min-width:0;overflow-wrap:anywhere', textContent: `${b.name}${b.items.length > 1 ? ', ' + b.items.length + ' parts' : ''} (${mb(b.items.reduce((a, x) => a + x.size, 0))}), goes to ${b.sec}` })); return l; })),
+      el('p', { className: 'dim', textContent: `This device makes them small, gives them clean names and sorts them. Each big file (${mb(all)} together) is deleted only after its small copy is saved and checked.${vid ? ' There are videos among them: only their sound is kept.' : ''}${isOn() ? '' : ' When all are ticked, later ones are done by themselves.'} A title the player does not know is looked up in the free Open Library.` }),
+      row(go, all1, btn('Leave them', () => { note(...xs.map(x => mark(x.path, x.size))); found = []; paint(); })));
   }
   /** One book: every file is made small, written into its place, checked, and only then is the big one removed. */
   async function job(j, show) {
@@ -178,7 +182,7 @@ const Tidy = (() => {
     await refresh(); if (done.length) { Work.done(j.name, Work.me(), j.was, j.now); say(`${j.name} is in ${done[0].split('/')[0]}. ${saved > 1e6 ? mb(saved) + ' freed.' : ''}`); Both.made(done); if (Auto.on) (async () => { try { await Both.run(); } catch { } for (const b of books) { const ps = b.parts.filter(p => done.includes(p.f.path)); if (ps.length) try { if (b.kind === 'text') continue; await Local.listenAll(b, ps); } catch { } } })(); } if (bad.length) throw Error(bad.slice(0, 3).join('; '));
   }
   const box = el('input', { type: 'checkbox', checked: isOn(), onchange: e => { store('tidy', e.target.checked); scan(); } });
-  setTimeout(() => { if (PC) return; const c = el('section', { className: 'box', hidden: true }); c.id = 'tidyC'; $('foldCard').after(c); const l = el('label', { className: 'row', style: 'margin:0;gap:12px;flex-wrap:nowrap' }, box, el('span', { textContent: 'Shrink and sort recordings that I put into the folder myself' })); l.style.margin = 0; $('add').prepend(el('div', { className: 'box' }, l)); paint(); }, 0);
+  setTimeout(() => { if (PC) return; const c = el('section', { className: 'box', hidden: true }); c.id = 'tidyC'; $('making').after(c); const l = el('label', { className: 'row', style: 'margin:0;gap:12px;flex-wrap:nowrap' }, box, el('span', { textContent: 'Shrink and sort recordings that I put into the folder myself' })); l.style.margin = 0; $('add').prepend(el('div', { className: 'box' }, l, line, allow)); paint(); }, 0);
   setInterval(scan, 60000); setTimeout(scan, 9000); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(scan, 1500); });
   return { scan, job, nice, plan, skip: j => note(...j.items.map(x => mark(x.path, x.size))), get found() { return found; } };
 })();

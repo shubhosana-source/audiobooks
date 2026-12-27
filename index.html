@@ -272,8 +272,10 @@ async function refresh(){
   if(PC){const r=await fetch('api/books');const list=await r.json();build(list.files.map(p=>{const url='media/'+p.split('/').map(encodeURIComponent).join('/');return{path:p,url,get:async()=>{const x=await fetch(url);if(!x.ok)throw Error('File not found');return x.blob()}}}).concat(own));return}
   const got=[],shut=[];
   for(const[i,h]of dirs.entries()){if(await h.queryPermission({mode:'read'})!=='granted'){shut.push(h);continue}try{await walk(h,i?h.name+'/':'',got)}catch{say('Could not read '+h.name)}}
-  locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c)}});build(got.concat(picked,own));later(()=>Auto.check().catch(()=>{}));
-  const s=$('start');s.textContent='';s.hidden=picked.length>0||dirs.length>0&&!shut.length;
+  // While Android keeps the folder shut, the library is shown from memory. The folder is asked for only when one of its books is opened.
+  const known=shut.length?load('libPaths',[]).filter(p=>!got.some(f=>f.path===p)&&!own.some(f=>f.path===p)).map(path=>({path,shut:true,get:async()=>{throw Error('Android has shut the folder. Open one of its books once.')}})):[];if(!shut.length&&got.length)store('libPaths',got.map(f=>f.path));
+  locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c)}});build(got.concat(known,picked,own));later(()=>Auto.check().catch(()=>{}));
+  const s=$('start');s.textContent='';s.hidden=picked.length>0||dirs.length>0&&!shut.length||known.length>0;
   if(shut.length){s.append(el('h2',{textContent:'Open your library'}),el('p',{className:'dim',textContent:'Android asks you to allow the folder again after the app has been closed.'}),el('button',{className:'pri',textContent:'Open '+shut.map(h=>h.name).join(' and '),onclick:async()=>{try{for(const h of shut)await Shelve.ask(h);refresh()}catch(e){say('Could not open the folder. Add it again under Folders.')}}}))}
   else s.append(el('h2',{textContent:'Choose your audiobook folder'}),el('p',{className:'dim',textContent:'Pick the folder on this device that holds your books. The files stay where they are and are never uploaded.'}),el('div',{className:'row'},el('button',{className:'pri',textContent:'Choose folder',onclick:pickDir}),el('button',{textContent:'Choose files',onclick:()=>$('fMany').click()})));
 }
@@ -362,6 +364,7 @@ function save(){if(!cur||!cur.ready)return;const{b,i}=cur;let t,f;
   if(b.kind==='audio'){t=au.currentTime;f=(i+(au.duration?t/au.duration:0))/b.parts.length}else{t=si<0?0:si;f=segs.length?t/segs.length:0}
   prog[b.key]={i,t,f,at:Date.now()};store('prog',prog)}
 async function openBook(b,i,t,autoplay){
+  if(b.parts[i??prog[b.key]?.i??0]?.f.shut&&locked.length){if(!await unlock()){say('To play this, Android needs you to press Allow.');return}b=books.find(x=>x.key===b.key)||b}
   if(cur&&cur.b===b&&i===undefined){$('player').hidden=false;return}
   save();stop();Live.stop();Flow.forget();const my=++opening,p=prog[b.key]||{};i=Math.min(i??p.i??0,b.parts.length-1);t=t??p.t??0;
   if(OshoSave.move1(b,i,t,autoplay))return;
