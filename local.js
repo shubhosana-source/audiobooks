@@ -70,7 +70,7 @@ const Local = (() => {
   async function go1() {
     if (active) return; const j = active = jobs.find(x => x.on); if (!j) { lock?.release().catch(() => { }); lock = null; return paint(); }
     const awake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch { } }; await awake(); document.addEventListener('visibilitychange', awake);
-    try { await (j.kind === 'subs' ? listenPart(j) : j.kind === 'osho' ? talks(j) : j.kind === 'tidy' ? Tidy.job(j, paint) : j.kind === 'shrink' ? Shrink.job(j, paint, keepJobs) : make(j)); jobs = jobs.filter(x => x !== j); if (!j.kind) Work.done(j.name, Work.me(), 0, j.now); await refresh(); Talk.tell(`${j.name} is ready on this device.`); }
+    try { await (j.kind === 'subs' ? listenPart(j) : j.kind === 'osho' ? talks(j) : j.kind === 'tidy' ? Tidy.job(j, paint) : j.kind === 'shrink' ? Shrink.job(j, paint, keepJobs) : make(j)); jobs = jobs.filter(x => x !== j); if (j.kind === 'tidy') Tidy.left(); if (!j.kind) Work.done(j.name, Work.me(), 0, j.now); await refresh(); Talk.tell(`${j.name} is ready on this device.`); }
     catch (e) { j.on = !!j.again && e.message === 'paused'; delete j.again; j.state = j.on ? 'waiting' : e.message === 'paused' ? 'paused' : 'stopped: ' + e.message; }
     document.removeEventListener('visibilitychange', awake); active = null; await keepJobs(); paint(); go1();
   }
