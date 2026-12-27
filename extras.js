@@ -451,6 +451,7 @@ async function route() {
 }
 addEventListener('hashchange', route);
 (async () => {
+  if (document.readyState === 'loading') await new Promise(r => addEventListener('DOMContentLoaded', r, { once: true })); // on a slow line the last files are not there yet
   const k = location.protocol === 'http:' && location.hash.match(/^#k=(.+)/); // opened straight from the laptop
   if (k) { await fetch('api/login', { method: 'POST', headers: { 'X-Key': k[1], 'X-Player': '1', 'Content-Type': 'application/json' }, body: '{}' }).catch(() => { }); history.replaceState(null, '', location.pathname); }
   PC = await (k ? fetch('api/hello').then(r => r.ok ? r.json() : null, () => null) : PCINFO) || false;

@@ -133,8 +133,9 @@ const Hunt = (() => {
     if (m.length === 1 && main.length && ours.length === 1 && near(m[0], ours[0])) return 4; // a title of one word, and nothing else
     if (!au && (m.length < 2 || rest > m.length + 1)) return 0; const v = m.length * 2 + whole + (au ? 3 : 0) - rest * .5 - all.filter(w => !ours.some(o => near(o, w))).length * .15; return au || v >= 4 ? v : 0; /* without the author the name itself has to be convincing */
   }
-  const get = async u => { const r = await fetch(u, { signal: AbortSignal.timeout(15000), credentials: 'omit', referrerPolicy: 'no-referrer' }); if (!r.ok) throw Error('busy ' + r.status); return r.json(); };
-  let last = 0; const slow = async () => { const w = last + 3200 - Date.now(); if (w > 0) await new Promise(r => setTimeout(r, w)); last = Date.now(); };
+  const rest = {}; // services that said "slower, please", and until when they are left alone
+  const get = async u => { const h = new URL(u).host; if (Date.now() < rest[h]) throw Error('resting'); const r = await fetch(u, { signal: AbortSignal.timeout(15000), credentials: 'omit', referrerPolicy: 'no-referrer' }); if (!r.ok) { rest[h] = Date.now() + 120000; throw Error('busy ' + r.status); } return r.json(); };
+  let last = 0; const slow = async () => { const w = last + 3200 - Date.now(); if (Date.now() < rest['itunes.apple.com']) return; if (w > 0) await new Promise(r => setTimeout(r, w)); last = Date.now(); };
   function names(raw) {
     const t = String(raw).replace(/\.\w{3,4}$/, '').replace(/ - (?:read aloud|translated)$/i, '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[_|·।]+/g, ' ').replace(/\b(?:part|vol(?:ume)?|p)\.?\s*\d+(?:\s+of\s+\d+)?\b/ig, ' ').replace(/\b(?:FULL|preview|Summary|EXPLAINED|read by .*|translated by .*|with text.*|and Music)\b.*$/i, ' ').replace(/\s+/g, ' ').trim(), m = t.match(/^(.{3,}?)[\s,.-]+by\s+(.{3,60})$/i), d = t.match(/^(.{4,40}?) - (.{4,})$/);
     return { t, tries: [...new Set([m ? m[1] + ' ' + m[2].split(/\s+/).slice(0, 4).join(' ') : t, m ? m[1] : d ? d[2] : t.split(/\s+/).slice(0, 6).join(' '), t.split(/\s+/).slice(0, 4).join(' ')].map(x => x.replace(/[-–.]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(x => x.length > 3))] };
@@ -143,17 +144,20 @@ const Hunt = (() => {
   const KNOWN = [[/osho|ashtavakra maha|adhyatam/i, 'Rajneesh'], [/krishnamurth?[iy]/i, 'Jiddu Krishnamurti'], [/diogenes/i, 'Diogenes'], [/seneca/i, 'Seneca the Younger'], [/socrates/i, 'Socrates'], [/dhammapada|धम्मपद/i, 'Dhammapada'], [/durga|दुर्गा/i, 'Durga'], [/rig ?veda|ऋग्वेद/i, 'Rigveda'], [/bhag[a-z]*d g[ie]+ta|भगवद|गीता/i, 'Bhagavad Gita'], [/mahabharat|महाभारत/i, 'Mahabharata'], [/ramayan|रामायण/i, 'Ramayana'], [/upanishad|उपनिषद/i, 'Upanishads'], [/carl sagan/i, 'Carl Sagan'], [/siddhartha/i, 'Siddhartha (novel)']];
   /** The address of a fitting picture, or nothing. An error means: try again another day. */
   async function find(raw) {
-    const { t, tries } = names(raw), ours = [...new Set(sig(t))]; if (!ours.length) return null; ours.said = toks(t).join(' '); ours.by = sig(t.match(/\sby\s+(.{3,60})$/i)?.[1] || t.match(/^(.{4,40}?) - .{4,}$/)?.[1] || ''); const latin = /[a-z]{3}/i.test(t); let best = null; const take = (s, url, title) => { if (/\b(?:analysis|study guide|sparknotes|cliffs?notes|workbook|companion|summary|summaries|quiz|trivia|unauthorized|key takeaways|in \d+ minutes)\b/i.test(title || '')) return; if (s > 0 && url && (!best || s > best.s)) best = { s, url, title }; };
+    const { t, tries } = names(raw), ours = [...new Set(sig(t))]; if (!ours.length) return null; ours.said = toks(t).join(' '); ours.by = sig(t.match(/\sby\s+(.{3,60})$/i)?.[1] || t.match(/^(.{4,40}?) - .{4,}$/)?.[1] || ''); const latin = /[a-z]{3}/i.test(t); let best = null, cut = false; const ask = async u => { try { return await get(u); } catch { cut = true; return {}; } }; const take = (s, url, title) => { if (/\b(?:analysis|study guide|sparknotes|cliffs?notes|workbook|companion|summary|summaries|quiz|trivia|unauthorized|key takeaways|in \d+ minutes)\b/i.test(title || '')) return; if (s > 0 && url && (!best || s > best.s)) best = { s, url, title }; };
     if (latin) {
-      for (const q of tries.slice(0, 2)) { for (const kind of ['audiobook', 'ebook']) { await slow(); for (const x of (await get(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=${kind}&limit=15`)).results || []) take(fit(ours, x.collectionName || x.trackName || '', x.artistName), (x.artworkUrl100 || '').replace(/\/\d+x\d+bb/, '/600x600bb'), x.collectionName || x.trackName); if (best) return best; } }
-      for (const q of tries) { for (const x of (await get(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=10&fields=title,author_name,cover_i`)).docs || []) take(fit(ours, x.title, (x.author_name || []).join(' ')), x.cover_i && `https://covers.openlibrary.org/b/id/${x.cover_i}-L.jpg`, x.title); if (best) return best; }
+      for (const q of tries.slice(0, 2)) { for (const kind of ['audiobook', 'ebook']) { await slow(); for (const x of (await ask(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=${kind}&limit=15`)).results || []) take(fit(ours, x.collectionName || x.trackName || '', x.artistName), (x.artworkUrl100 || '').replace(/\/\d+x\d+bb/, '/600x600bb'), x.collectionName || x.trackName); if (best) return best; } }
+      for (const q of tries) { for (const x of (await ask(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=10&fields=title,author_name,cover_i`)).docs || []) take(fit(ours, x.title, (x.author_name || []).join(' ')), x.cover_i && `https://covers.openlibrary.org/b/id/${x.cover_i}-L.jpg`, x.title); if (best) return best; }
     }
     const lang = /[\u0900-\u097F]/.test(t) && !latin ? 'hi' : /[\u0980-\u09FF]/.test(t) && !latin ? 'bn' : 'en';
-    for (const q of tries) { const p = Object.values((await get(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=5&gsrsearch=${encodeURIComponent(q)}&prop=pageimages&piprop=thumbnail&pithumbsize=480`)).query?.pages || {}).sort((a, b) => a.index - b.index); for (const x of p) { const w = sig(x.title); if (w.length > 1 && w.every(w => ours.some(o => near(o, w)))) take(w.length * 2 - x.index * .1, x.thumbnail?.source, 'wiki ' + x.title); } if (best) return best; }
-    const known = KNOWN.find(([re]) => re.test(raw)); if (known) { const p = Object.values((await get(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&titles=${encodeURIComponent(known[1])}&prop=pageimages&piprop=thumbnail&pithumbsize=480`)).query?.pages || {})[0]; if (p?.thumbnail) return { s: 1, url: p.thumbnail.source, title: 'wiki ' + p.title }; }
-    return null;
+    for (const q of tries) { const p = Object.values((await ask(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=5&gsrsearch=${encodeURIComponent(q)}&prop=pageimages&piprop=thumbnail&pithumbsize=480`)).query?.pages || {}).sort((a, b) => a.index - b.index); for (const x of p) { const w = sig(x.title); if (w.length > 1 && w.every(w => ours.some(o => near(o, w)))) take(w.length * 2 - x.index * .1, x.thumbnail?.source, 'wiki ' + x.title); } if (best) return best; }
+    const known = KNOWN.find(([re]) => re.test(raw)); if (known) { const p = Object.values((await ask(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&titles=${encodeURIComponent(known[1])}&prop=pageimages&piprop=thumbnail&pithumbsize=480`)).query?.pages || {})[0]; if (p?.thumbnail) return { s: 1, url: p.thumbnail.source, title: 'wiki ' + p.title }; }
+    return cut ? { cut } : null;
   }
-  return { find, names, fit };
+  /** A picture that suits the section, for what is found nowhere. */
+  const SHELF = { Fiction: 'Library', History: 'Rosetta Stone', Philosophy: 'The School of Athens', Science: 'Milky Way', 'Self-Help': 'Sunrise', 'Money and Business': 'Coin', Health: 'Vitruvian Man', 'Psychology and Relationships': 'The Thinker', Spirituality: 'Nelumbo nucifera' };
+  const page = async t => Object.values((await get(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&titles=${encodeURIComponent(t)}&prop=pageimages&piprop=thumbnail&pithumbsize=480`)).query?.pages || {})[0]?.thumbnail?.source, shelf = s => page(SHELF[s] || 'Book');
+  return { find, names, fit, page, shelf };
 })();
 /* The pictures of the books. They come out of the recordings themselves, or from the laptop, and are kept on this device. The name of the book always stays on the cover. */
 window.Pics = (() => {
@@ -166,9 +170,9 @@ window.Pics = (() => {
   }
   const words = t => new Set((t.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}]{3,}/gu) || []).filter(w => !/^(?:the|and|for|full|audiobooks?|audio|book|hindi|with|text|read|complete|philosophy|free|part|volume|osho|geeta|darshan|from|opus|talk)$/.test(w)));
   /** The laptop's picture for a recording of this length whose name shares a word. Length alone is not enough. */
-  function known(path, secs) { const w = words(path); let best = null, top = 0; for (const [n, s, f] of list) if (Math.abs(s - secs) < 1.5) { const k = [...words(n)].filter(x => w.has(x)).length; if (k > top) { top = k; best = f; } } return best; }
+  function known(path, secs) { const same = named(path.split('/').pop()); if (same) return same; const w = words(path); let best = null, top = 0; for (const [n, s, f] of list) if (Math.abs(s - secs) < 1.5) { const k = [...words(n)].filter(x => w.has(x)).length; if (k > top) { top = k; best = f; } } return best; }
   const fetchPic = f => Lap.call('api/cover/' + f, { raw: true });
-  function show(key, blob) { const old = url.get(key); url.set(key, URL.createObjectURL(blob)); if (old) setTimeout(() => URL.revokeObjectURL(old), 60000); const b = books.find(b => b.key === key); if (b) for (const e of document.querySelectorAll('.cov')) if (e.dataset.k === key) e.replaceWith(cover(b)); }
+  function show(key, blob) { const old = url.get(key); url.set(key, URL.createObjectURL(blob)); if (old) setTimeout(() => URL.revokeObjectURL(old), 60000); const b = books.find(b => b.key === key); if (b) for (const e of document.querySelectorAll('.cov')) if (e.dataset.k === key) e.replaceWith(cover(b)); if (key === '~osho' || wanted.has(key)) for (const e of document.querySelectorAll('.cov')) if (e.b?.online && (e.dataset.k === key || key === '~osho' && e.b.online === 'Osho World')) e.replaceWith(cover(e.b)); }
   /** The picture as a tag for the small file, so that it travels with the recording. */
   async function block(f, path, secs) {
     let p = await Small.pic(f); if (!p) { const k = known(path, secs); if (!k) return null; p = new Uint8Array(await (await fetchPic(k)).arrayBuffer()); }
@@ -177,37 +181,53 @@ window.Pics = (() => {
   /** On the laptop a file is read piece by piece over the page's own connection. */
   const far = async u => { const r = await fetch(u, { headers: { Range: 'bytes=0-1' } }), size = +(r.headers.get('content-range') || '').split('/')[1]; return { size, slice: (a, z) => ({ arrayBuffer: async () => a >= z ? new ArrayBuffer(0) : (await fetch(u, { headers: { Range: `bytes=${a}-${z - 1}` } })).arrayBuffer() }) }; };
   const nameOf = b => { const p = b.key.split('/'); return b.parts.length > 1 && p.length > 1 ? p.slice(1).join(' ') : p.pop(); };
-  /** The rest is looked up by name on the internet, a few at a time; what is not found is tried again after a month. */
+  const norm = t => (t.normalize('NFC').replace(/\.\w{3,4}$/, '').replace(/ \([23]\)$/, '').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []).join(' ');
+  /** The laptop's picture for a book of exactly this name. */
+  function named(...n) { const w = new Set(n.map(norm)); return list.find(x => w.has(norm(x[0])))?.[2]; }
+  const off = b => load('picTried', {})[b.key] > 8e15, shelfOf = b => b.online || b.key.split('/')[0], stand = new Set(load('picStand', []));
+  const put = async (key, blob, forNow) => { await idb('kv', 'readwrite', s => s.put(blob, 'pic|' + key)); if (forNow) stand.add(key); else stand.delete(key); store('picStand', [...stand]); show(key, blob); };
+  const bring = async u => (await small(await (await fetch(u, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) })).blob())).blob;
+  const wanted = new Map();
+  /** Books of Discover: those by Osho share one picture, the others are looked up when they come into view. */
+  function other(b) { if (!b.online || !b.key) return; if (b.online === 'Osho World') { if (!url.has('~osho')) wanted.set('~osho', { key: '~osho', title: 'Osho', online: b.online }); return url.get('~osho'); } if (!url.has(b.key) && wanted.size < 60) { wanted.set(b.key, b); if (!busy) soon(1500); } }
+  /** What still has no picture gets one that suits its section at once, and then its own as soon as that is found. */
   async function online(most) {
-    const tried = load('picTried', {}); for (const b of [...books]) {
-      if (b.online || url.has(b.key) || Date.now() - (tried[b.key] || 0) < 2.6e9) continue; if (most-- < 1 || document.hidden) return soon(60000);
-      try { const r = await Hunt.find(nameOf(b)); if (r && !url.has(b.key)) await keep(b.key, await (await fetch(r.url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) })).blob()); tried[b.key] = Date.now(); store('picTried', tried); } catch (e) { console.warn('picture', e.message); return soon(600000); } // no internet, or asked too often: later
+    const shelves = {}; let cuts = 0; for (const b of [...books]) if (!b.online && !url.has(b.key) && !off(b)) { const s = shelfOf(b), k = '~shelf/' + s; try { if (!(s in shelves)) { shelves[s] = null; if (!url.has(k)) await put(k, await bring(await Hunt.shelf(s))); shelves[s] = await (await fetch(url.get(k))).blob(); } if (shelves[s]) await put(b.key, shelves[s], true); } catch (e) { console.warn('section picture', e.message); } }
+    const tried = load('picTried', {}); for (const b of [...wanted.values(), ...books]) {
+      if (b.online && !wanted.has(b.key) || url.has(b.key) && !stand.has(b.key) || Date.now() - (tried[b.key] || 0) < 2.6e9) continue; if (most-- < 1 || document.hidden) return soon(5000);
+      try {
+        let r = b.key === '~osho' ? { url: await Hunt.page('Rajneesh') } : await Hunt.find(b.online ? `${b.title} by ${b.shelf}` : nameOf(b)), blob = r?.url && await bring(r.url).catch(() => null);
+        if (!blob && !b.online && Lap.info) { const x = await Lap.call('api/cover-for', { body: { name: nameOf(b) } }).catch(() => null); if (x?.id) blob = await fetchPic(x.id); }
+        if (blob) { if (!off(b)) await put(b.key, blob); cuts = 0; } else if (r?.cut) { if (++cuts > 3) return soon(130000); continue; } tried[b.key] = Date.now(); store('picTried', { ...load('picTried', {}), [b.key]: tried[b.key] }); wanted.delete(b.key);
+      } catch (e) { console.warn('picture', e.message); if (++cuts > 3) return soon(130000); }
     }
+    if (cuts) soon(130000);
   }
-  async function keep(key, raw) { const { blob } = await small(raw); await idb('kv', 'readwrite', s => s.put(blob, 'pic|' + key)); show(key, blob); }
+  async function keep(key, raw) { const { blob } = await small(raw); await put(key, blob); }
   /** In the menu of a book: another picture, or none. */
   function choose(b) {
     const redraw = () => { for (const i of ['pc', 'mc']) if (cur?.b.key === b.key) $(i).replaceChildren(cover(b)); }, f = el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { if (!f.files[0]) return; try { await keep(b.key, f.files[0]); redraw(); say('Picture saved'); } catch { say('That picture could not be used.'); } } });
     const row = el('div', { className: 'row' }, el('button', { type: 'button', textContent: url.has(b.key) ? 'Change picture' : 'Add a picture', onclick: () => f.click() }), f);
-    if (url.has(b.key)) row.append(el('button', { type: 'button', textContent: 'Remove picture', onclick: e => { url.delete(b.key); idb('kv', 'readwrite', s => s.delete('pic|' + b.key)).catch(() => { }); store('picTried', { ...load('picTried', {}), [b.key]: 9e15 }); for (const x of document.querySelectorAll('.cov')) if (x.dataset.k === b.key) x.replaceWith(cover(b)); redraw(); e.target.remove(); say('Picture removed'); } })); return row;
+    if (url.has(b.key)) row.append(el('button', { type: 'button', textContent: 'Remove picture', onclick: e => { url.delete(b.key); stand.delete(b.key); idb('kv', 'readwrite', s => s.delete('pic|' + b.key)).catch(() => { }); store('picTried', { ...load('picTried', {}), [b.key]: 9e15 }); for (const x of document.querySelectorAll('.cov')) if (x.dataset.k === b.key) x.replaceWith(cover(b)); redraw(); e.target.remove(); say('Picture removed'); } })); return row;
   }
   /** Looks once at every recording that has no picture yet. */
   async function scan() {
-    if (busy || document.hidden || !books.length) return; busy = true; const none = load('picNone', {});
+    if (busy || document.hidden || !books.length && !wanted.size) return; busy = true; const none = load('picNone', {});
     try {
       if (Lap.info || PC) try { const l = await Lap.call('api/covers'); if (Array.isArray(l) && l.length) { list = l; store('picList', l); } } catch { }
+      if (Lap.info || PC) for (const b of [...books]) if (!b.online && (!url.has(b.key) || stand.has(b.key)) && !off(b)) { const id = named(nameOf(b), b.key.split('/').pop(), b.parts[0].f.path.split('/').pop()); if (id) try { await put(b.key, await fetchPic(id)); } catch { } }
       let n = 0; for (const b of [...books]) {
-        if (b.kind !== 'audio' || b.online || url.has(b.key) || load('picTried', {})[b.key] > 8e15) continue; const p = b.parts[0].f; if (p.shut || !/\.(?:opus|mp3|m4a|m4b|mp4)$/i.test(p.path)) continue; let blob = null, secs = none[p.path];
+        if (b.kind !== 'audio' || b.online || url.has(b.key) && !stand.has(b.key) || off(b)) continue; const p = b.parts[0].f; if (p.shut || !/\.(?:opus|mp3|m4a|m4b|mp4)$/i.test(p.path)) continue; let blob = null, secs = none[p.path];
         try {
           if (secs === undefined) { const f = p.url && PC ? await far(p.url) : await p.get(); const x = await Small.pic(f); if (x) blob = (await small(x)).blob; else none[p.path] = secs = /\.opus$/i.test(p.path) ? Math.round(await Small.oggEnd(f) / 4800) / 10 : 0; if (++n % 20 === 0) store('picNone', none); await new Promise(r => setTimeout(r, 30)); }
           if (!blob && secs && (Lap.info || PC)) { const k = known(p.path, secs); if (k) blob = await fetchPic(k); }
-          if (blob) { await idb('kv', 'readwrite', s => s.put(blob, 'pic|' + b.key)); show(b.key, blob); delete none[p.path]; }
+          if (blob) { await put(b.key, blob); delete none[p.path]; }
         } catch { none[p.path] ??= 0; }
       }
-      store('picNone', none); if (navigator.onLine) await online(18);
+      store('picNone', none); if (navigator.onLine) await online(40);
     } finally { busy = false; }
   }
   const soon = (t = 2500) => { clearTimeout(again); again = setTimeout(scan, t); };
   (async () => { try { const [k, v] = await Promise.all([idb('kv', 'readonly', s => s.getAllKeys(RANGE)), idb('kv', 'readonly', s => s.getAll(RANGE))]); k.forEach((x, i) => show(x.slice(4), v[i])); } catch { } later(() => soon(9000)); setInterval(scan, 300000); })();
-  return { get: k => url.get(k), drop: k => { url.delete(k); idb('kv', 'readwrite', s => s.delete('pic|' + k)).catch(() => { }); }, block, scan, soon, online, choose, small, known, set list(l) { list = l; } };
+  return { other, get: k => url.get(k), drop: k => { url.delete(k); idb('kv', 'readwrite', s => s.delete('pic|' + k)).catch(() => { }); }, block, scan, soon, online, choose, small, known, set list(l) { list = l; } };
 })();
