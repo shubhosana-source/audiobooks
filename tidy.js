@@ -86,9 +86,17 @@ const Small = (() => {
     if (o.src) o.secs = o.src.n * o.src.spf / o.src.hz; o.secs ||= await Auto.dur(f); if (!(o.secs > 0)) throw Error('this is not a recording that can be read here'); o.kbps = f.size * 8 / o.secs / 1000; return o;
   }
   const loud = p => { let s = 0; for (const x of p) s += x * x; return Math.sqrt(s / (p.length || 1)); };
+  /** The rise and fall of the sound, in steps of a twentieth of a second. Two recordings never share it. */
+  const shape = p => { const n = RATE / 20, o = []; for (let i = 0; i + n <= p.length; i += n) o.push(loud(p.subarray(i, i + n))); return o; };
+  function match(a, b) { let top = -1; for (let d = -3; d <= 3; d++) { let n = 0, A = 0, B = 0; for (let i = 3; i < a.length - 3; i++) if (b[i + d] !== undefined) { n++; A += a[i]; B += b[i + d]; } if (n < 60) continue; A /= n; B /= n; let x = 0, y = 0, z = 0; for (let i = 3; i < a.length - 3; i++) if (b[i + d] !== undefined) { const u = a[i] - A, v = b[i + d] - B; x += u * v; y += u * u; z += v * v; } top = Math.max(top, x / Math.sqrt(y * z || 1)); } return top; }
+  /** True only when another file is this very recording: the sound itself is compared at up to eight places. */
+  async function twin(f, marks) {
+    const l = marks.filter(m => m[1] > .003 && m[2].length > 90); if (!l.length) return false; const at = [...new Set([0, 1, 2, 3, 4, 5, 6, 7].map(i => Math.round(i * (l.length - 1) / 7)))];
+    for (const i of at) { const [t, , e] = l[i], c = await Ogg.cut(f, t, 5.5, RATE), from = Math.max(0, Math.round((t - c.at) * RATE)), m = match(e, shape(c.pcm.subarray(from, from + RATE * 5))); if (globalThis.TWIN) TWIN.push(+m.toFixed(3)); if (!(m > .9)) return false; } return true;
+  }
   /** Makes the small file. Also gives how loud it is at every 40 seconds, so the result can be compared. */
   async function make(f, o, tags, tell, going) {
-    const w = Ogg.writer(RATE, tags), marks = [], put = async (p, x) => { if (p.length > RATE * 6) marks.push([w.secs, loud(p.subarray(0, RATE * 5))]); await w.add(p); tell(x); }, ac = b => new OfflineAudioContext(1, 1, RATE).decodeAudioData(b), ok = () => { if (!going()) throw Error('paused'); };
+    const w = Ogg.writer(RATE, tags), marks = [], put = async (p, x) => { if (p.length > RATE * 6) marks.push([w.secs, loud(p.subarray(0, RATE * 5)), shape(p.subarray(0, RATE * 5))]); await w.add(p); tell(x); }, ac = b => new OfflineAudioContext(1, 1, RATE).decodeAudioData(b), ok = () => { if (!going()) throw Error('paused'); };
     try {
       if (o.src) { const { n, hz, spf } = o.src, PRE = 12, STEP = Math.round(40 * hz / spf), pos = k => Math.round(k * spf * RATE / hz), read = k => { if (k >= n) return null; const p = (async () => Ogg.mono(await ac(await o.src.piece(Math.max(0, k - PRE), Math.min(n, k + STEP + 2)))))(); p.catch(() => { }); return p; }; let ahead = [read(0), read(STEP)]; /* the next pieces are opened while this one is made small */ for (let k = 0; k < n; k += STEP) { ok(); const a = Math.max(0, k - PRE), z = Math.min(n, k + STEP), s = await ahead.shift(); ahead.push(read(k + 2 * STEP)); const from = pos(k) - pos(a), len = pos(z) - pos(k); let p = s.slice(from, from + len); if (p.length < len) { const q = new Float32Array(len); q.set(p); p = q; } await put(p, z / n); } }
       else if (o.opus) for (let t = 0; t < o.secs - .05; t += 40) { ok(); const L = Math.min(40, o.secs - t), c = await Ogg.cut(f, t, L + 1, RATE), from = Math.max(0, Math.round((t - c.at) * RATE)), len = Math.round(L * RATE), p = new Float32Array(len); p.set(c.pcm.subarray(from, from + len)); await put(p, Math.min(1, (t + 40) / o.secs)); }
@@ -101,7 +109,7 @@ const Small = (() => {
     if (Math.abs(await oggEnd(f) / 48000 - secs) > 1) return false; const l = marks.filter(m => m[1] > .003); if (!l.length) return false;
     for (const [t, v] of [l[0], l[l.length >> 1], l.at(-1)]) { const c = await Ogg.cut(f, t, 5.5, RATE), from = Math.max(0, Math.round((t - c.at) * RATE)), x = loud(c.pcm.subarray(from, from + RATE * 5)); if (x < v * .6 || x > v * 1.6) return false; } return true;
   }
-  return { open, make, same, oggEnd, clock };
+  return { open, make, same, twin, oggEnd, clock };
 })();
 
 /* ---------- finding new files in the folder and putting them in their place ---------- */
@@ -174,9 +182,9 @@ const Tidy = (() => {
       const f = await Shelve.read(x.path); if (!f?.size) continue; if (inUse(x)) continue;
       try {
         let out = f, secs = 0, marks = null; if (x.kind !== 'text') { tell('reading the file'); const o = await Small.open(f); if (!x.small) { const r = await Small.make(f, o, x.tags || { TITLE: x.to.split('/').pop().replace(/\.opus$/, ''), ...(x.dir ? { ALBUM: x.name } : {}), ...(o.tags.artist ? { ARTIST: o.tags.artist } : {}) }, p => tell(`making it small, ${Math.floor(p * 100)}%`), () => j.on); if (Math.abs(r.secs - o.secs) > 2) throw Error('a part of the recording could not be read'); ({ out, secs, marks } = r); } else secs = o.secs; }
-        const dot = x.to.match(/\.[^.\/]+$/)[0]; let to = x.to; for (let n = 2; to !== x.path; n++) { const h = await Shelve.read(to); if (!h?.size) break; if (secs && Math.abs(await Small.oggEnd(h) / 48000 - secs) < 1.5) throw Error('you already have this one: ' + to); to = noext(x.to) + ` (${n})` + dot; }
-        if (to === x.path) { if (out === f) { note(mark(x.path, x.size)); continue; } to = noext(x.to) + ' (small)' + dot; } tell('saving it'); if (!await Shelve.write(to, out)) throw Error('it could not be saved'); const back = await Shelve.read(to), good = back?.size === out.size && (!marks || await Small.same(back, secs, marks)); if (!good) { await Shelve.del(to); throw Error('the small copy was not perfect, so the big file was kept'); }
-        const now = await Shelve.read(x.path); if (now?.size !== f.size || now.lastModified !== f.lastModified) { await Shelve.del(to); continue; } // it was still changing: the next look takes it again
+        const dot = x.to.match(/\.[^.\/]+$/)[0]; let to = x.to, twin = false; for (let n = 2; to !== x.path; n++) { const h = await Shelve.read(to); if (!h?.size) break; if (secs && Math.abs(await Small.oggEnd(h) / 48000 - secs) < 1.5) { if (marks && Math.abs(h.size / out.size - 1) < .1 && await Small.twin(h, marks)) { twin = true; break; } /* the same recording, already made small here or by the other device: only the big one goes */ throw Error('you already have this one: ' + to); } to = noext(x.to) + ` (${n})` + dot; }
+        if (to === x.path) { if (out === f) { note(mark(x.path, x.size)); continue; } to = noext(x.to) + ' (small)' + dot; } tell('saving it'); if (!twin && !await Shelve.write(to, out)) throw Error('it could not be saved'); const back = await Shelve.read(to), good = twin ? back?.size > 0 : back?.size === out.size && (!marks || await Small.same(back, secs, marks)); if (!good) { await Shelve.del(to); throw Error('the small copy was not perfect, so the big file was kept'); }
+        const now = await Shelve.read(x.path); if (now?.size !== f.size || now.lastModified !== f.lastModified) { if (!twin) await Shelve.del(to); continue; } // it was still changing: the next look takes it again
         for (const e of ['.vtt', '.srt', '.lrc']) { const s = x.kind !== 'text' && await Shelve.read(noext(x.path) + e); if (s?.size && noext(x.path) !== noext(to) && await Shelve.write(noext(to) + e, s)) await Shelve.del(noext(x.path) + e); }
         const w = await Words.get(x.path); if (w) await Words.put(to, w); if (prog[x.path]) { prog[to] = prog[x.path]; delete prog[x.path]; store('prog', prog); } await Local.moved(new Map([[x.path, to]])); note(to, mark(to, out.size)); await Shelve.del(x.path); saved += f.size - out.size; done.push(to); j.was = (j.was || 0) + f.size; j.now = (j.now || 0) + out.size;
       } catch (e) { if (e.message === 'paused') throw e; note(mark(x.path, x.size)); bad.push((j.items.length > 1 ? x.path.split('/').pop() + ': ' : '') + e.message); }
