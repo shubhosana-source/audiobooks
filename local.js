@@ -188,7 +188,7 @@ const Local = (() => {
     try { const r = await Lap.call('api/narrate', { body: { title: j.dir ? j.name.replace(/ \((?:Hindi|English)\)$/, '') : j.name, parts: j.parts, lang, translate: !!j.dir } }); j.on = false; jobs = jobs.filter(x => x !== j); await keepJobs(); paint(); const old = (await ownFiles()).filter(f => f.path.startsWith(`Narrated ebooks/${j.name}/`)); await idb('files', 'readwrite', s => { for (const f of old) s.delete(f.path); }); store('pending', [...load('pending', []).filter(p => p.name !== r.name), { name: r.name, n: j.parts.length, text: !r.audio, base: r.base }]); say('The laptop makes it now. It comes to this device by itself.'); sync(); } catch (e) { say(e.message); }
   }
   /** Recordings that were put into the folder by hand, one job for each book. */
-  async function tidy(l) { for (const b of l) jobs.push({ kind: 'tidy', name: b.name, items: b.items.map(({ o, ...x }) => x), on: true }); paint(); go1(); }
+  async function tidy(l) { for (const b of l) jobs.push({ kind: 'tidy', name: b.name, items: b.items.map(({ o, ...x }) => x), on: true }); Tidy.left(); paint(); go1(); }
   return { shrink, tidy, front, moved, yield: yield1, start, ask, moment, subs, listenAll, sound, saveTalks, get jobs() { return jobs; } };
 })();
 
