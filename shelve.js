@@ -120,6 +120,41 @@ const Linking = (() => {
   return { card, paint, open };
 })();
 
+/* Looks for the picture of a book by its name: Apple's audiobook and ebook lists, Open Library, then Wikipedia. Only the title is sent. */
+const Hunt = (() => {
+  const JUNK = /^(?:the|a|an|and|of|by|for|to|in|on|with|from|at|is|his|her|your|full|complete|entire|audiobooks?|audio|book|books|text|music|read|reading|aloud|part|parts|vol|volume|version|hindi|english|free|official|video|preview|summary|explained|edition|compilation|unabridged|narrated|translated|various|chapters?|seminar|series|documentary|sampoorna|छ|हिंदी|में|भाग|का|की|के|है|था)$/;
+  const toks = t => (String(t).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase().replace(/['’]s\b|_s\b/g, '').replace(/['’.]/g, '').replace(/\bf\W?(?:u?c)?k\b/g, 'fk').match(/[\p{L}\p{M}\p{N}]+/gu) || []), sig = t => toks(t).filter(w => !JUNK.test(w) && !/^\d{1,2}$/.test(w));
+  const near = (a, b) => a === b || a.length > 4 && b.length > 4 && (a.startsWith(b) || b.startsWith(a) || a.length === b.length && [...a].filter((c, i) => c !== b[i]).length < 2);
+  /** How well a found book fits the name we have; nothing when its own title is not fully in ours. */
+  function fit(ours, title, author) {
+    const all = [...new Set(sig(title))], head = title.split(/[:(\[–—]| - /)[0], main = [...new Set(sig(head))], m = main.length ? main : all, whole = (' ' + ours.said + ' ').includes(' ' + toks(head).join(' ') + ' ') ? 1.5 : 0; if (!m.length || !m.every(w => ours.some(o => near(o, w)))) return 0;
+    const by = sig(author || ''), au = by.filter(w => w.length > 2 && ours.some(o => near(o, w))).length, rest = ours.filter(o => !all.some(w => near(o, w)) && !by.some(w => near(o, w))).length;
+    if (by.length && ours.by?.length && !ours.by.some(o => [...all, ...by].some(w => near(o, w)))) return 0; // our name says who wrote it, and this is by someone else
+    if (m.length === 1 && main.length && ours.length === 1 && near(m[0], ours[0])) return 4; // a title of one word, and nothing else
+    if (!au && (m.length < 2 || rest > m.length + 1)) return 0; const v = m.length * 2 + whole + (au ? 3 : 0) - rest * .5 - all.filter(w => !ours.some(o => near(o, w))).length * .15; return au || v >= 4 ? v : 0; /* without the author the name itself has to be convincing */
+  }
+  const get = async u => { const r = await fetch(u, { signal: AbortSignal.timeout(15000), credentials: 'omit', referrerPolicy: 'no-referrer' }); if (!r.ok) throw Error('busy ' + r.status); return r.json(); };
+  let last = 0; const slow = async () => { const w = last + 3200 - Date.now(); if (w > 0) await new Promise(r => setTimeout(r, w)); last = Date.now(); };
+  function names(raw) {
+    const t = String(raw).replace(/\.\w{3,4}$/, '').replace(/ - (?:read aloud|translated)$/i, '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[_|·।]+/g, ' ').replace(/\b(?:part|vol(?:ume)?|p)\.?\s*\d+(?:\s+of\s+\d+)?\b/ig, ' ').replace(/\b(?:FULL|preview|Summary|EXPLAINED|read by .*|translated by .*|with text.*|and Music)\b.*$/i, ' ').replace(/\s+/g, ' ').trim(), m = t.match(/^(.{3,}?)[\s,.-]+by\s+(.{3,60})$/i), d = t.match(/^(.{4,40}?) - (.{4,})$/);
+    return { t, tries: [...new Set([m ? m[1] + ' ' + m[2].split(/\s+/).slice(0, 4).join(' ') : t, m ? m[1] : d ? d[2] : t.split(/\s+/).slice(0, 6).join(' '), t.split(/\s+/).slice(0, 4).join(' ')].map(x => x.replace(/[-–.]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(x => x.length > 3))] };
+  }
+  // When the book itself is nowhere to be found: a picture of whom or what it is about.
+  const KNOWN = [[/osho|ashtavakra maha|adhyatam/i, 'Rajneesh'], [/krishnamurth?[iy]/i, 'Jiddu Krishnamurti'], [/diogenes/i, 'Diogenes'], [/seneca/i, 'Seneca the Younger'], [/socrates/i, 'Socrates'], [/dhammapada|धम्मपद/i, 'Dhammapada'], [/durga|दुर्गा/i, 'Durga'], [/rig ?veda|ऋग्वेद/i, 'Rigveda'], [/bhag[a-z]*d g[ie]+ta|भगवद|गीता/i, 'Bhagavad Gita'], [/mahabharat|महाभारत/i, 'Mahabharata'], [/ramayan|रामायण/i, 'Ramayana'], [/upanishad|उपनिषद/i, 'Upanishads'], [/carl sagan/i, 'Carl Sagan'], [/siddhartha/i, 'Siddhartha (novel)']];
+  /** The address of a fitting picture, or nothing. An error means: try again another day. */
+  async function find(raw) {
+    const { t, tries } = names(raw), ours = [...new Set(sig(t))]; if (!ours.length) return null; ours.said = toks(t).join(' '); ours.by = sig(t.match(/\sby\s+(.{3,60})$/i)?.[1] || t.match(/^(.{4,40}?) - .{4,}$/)?.[1] || ''); const latin = /[a-z]{3}/i.test(t); let best = null; const take = (s, url, title) => { if (/\b(?:analysis|study guide|sparknotes|cliffs?notes|workbook|companion|summary|summaries|quiz|trivia|unauthorized|key takeaways|in \d+ minutes)\b/i.test(title || '')) return; if (s > 0 && url && (!best || s > best.s)) best = { s, url, title }; };
+    if (latin) {
+      for (const q of tries.slice(0, 2)) { for (const kind of ['audiobook', 'ebook']) { await slow(); for (const x of (await get(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=${kind}&limit=15`)).results || []) take(fit(ours, x.collectionName || x.trackName || '', x.artistName), (x.artworkUrl100 || '').replace(/\/\d+x\d+bb/, '/600x600bb'), x.collectionName || x.trackName); if (best) return best; } }
+      for (const q of tries) { for (const x of (await get(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=10&fields=title,author_name,cover_i`)).docs || []) take(fit(ours, x.title, (x.author_name || []).join(' ')), x.cover_i && `https://covers.openlibrary.org/b/id/${x.cover_i}-L.jpg`, x.title); if (best) return best; }
+    }
+    const lang = /[\u0900-\u097F]/.test(t) && !latin ? 'hi' : /[\u0980-\u09FF]/.test(t) && !latin ? 'bn' : 'en';
+    for (const q of tries) { const p = Object.values((await get(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=5&gsrsearch=${encodeURIComponent(q)}&prop=pageimages&piprop=thumbnail&pithumbsize=480`)).query?.pages || {}).sort((a, b) => a.index - b.index); for (const x of p) { const w = sig(x.title); if (w.length > 1 && w.every(w => ours.some(o => near(o, w)))) take(w.length * 2 - x.index * .1, x.thumbnail?.source, 'wiki ' + x.title); } if (best) return best; }
+    const known = KNOWN.find(([re]) => re.test(raw)); if (known) { const p = Object.values((await get(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&titles=${encodeURIComponent(known[1])}&prop=pageimages&piprop=thumbnail&pithumbsize=480`)).query?.pages || {})[0]; if (p?.thumbnail) return { s: 1, url: p.thumbnail.source, title: 'wiki ' + p.title }; }
+    return null;
+  }
+  return { find, names, fit };
+})();
 /* The pictures of the books. They come out of the recordings themselves, or from the laptop, and are kept on this device. The name of the book always stays on the cover. */
 window.Pics = (() => {
   const url = new Map(), RANGE = IDBKeyRange.bound('pic|', 'pic|\uffff'); let busy = false, list = load('picList', []), again = 0;
@@ -141,23 +176,38 @@ window.Pics = (() => {
   }
   /** On the laptop a file is read piece by piece over the page's own connection. */
   const far = async u => { const r = await fetch(u, { headers: { Range: 'bytes=0-1' } }), size = +(r.headers.get('content-range') || '').split('/')[1]; return { size, slice: (a, z) => ({ arrayBuffer: async () => a >= z ? new ArrayBuffer(0) : (await fetch(u, { headers: { Range: `bytes=${a}-${z - 1}` } })).arrayBuffer() }) }; };
+  const nameOf = b => { const p = b.key.split('/'); return b.parts.length > 1 && p.length > 1 ? p.slice(1).join(' ') : p.pop(); };
+  /** The rest is looked up by name on the internet, a few at a time; what is not found is tried again after a month. */
+  async function online(most) {
+    const tried = load('picTried', {}); for (const b of [...books]) {
+      if (b.online || url.has(b.key) || Date.now() - (tried[b.key] || 0) < 2.6e9) continue; if (most-- < 1 || document.hidden) return soon(60000);
+      try { const r = await Hunt.find(nameOf(b)); if (r && !url.has(b.key)) await keep(b.key, await (await fetch(r.url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) })).blob()); tried[b.key] = Date.now(); store('picTried', tried); } catch (e) { console.warn('picture', e.message); return soon(600000); } // no internet, or asked too often: later
+    }
+  }
+  async function keep(key, raw) { const { blob } = await small(raw); await idb('kv', 'readwrite', s => s.put(blob, 'pic|' + key)); show(key, blob); }
+  /** In the menu of a book: another picture, or none. */
+  function choose(b) {
+    const redraw = () => { for (const i of ['pc', 'mc']) if (cur?.b.key === b.key) $(i).replaceChildren(cover(b)); }, f = el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { if (!f.files[0]) return; try { await keep(b.key, f.files[0]); redraw(); say('Picture saved'); } catch { say('That picture could not be used.'); } } });
+    const row = el('div', { className: 'row' }, el('button', { type: 'button', textContent: url.has(b.key) ? 'Change picture' : 'Add a picture', onclick: () => f.click() }), f);
+    if (url.has(b.key)) row.append(el('button', { type: 'button', textContent: 'Remove picture', onclick: e => { url.delete(b.key); idb('kv', 'readwrite', s => s.delete('pic|' + b.key)).catch(() => { }); store('picTried', { ...load('picTried', {}), [b.key]: 9e15 }); for (const x of document.querySelectorAll('.cov')) if (x.dataset.k === b.key) x.replaceWith(cover(b)); redraw(); e.target.remove(); say('Picture removed'); } })); return row;
+  }
   /** Looks once at every recording that has no picture yet. */
   async function scan() {
     if (busy || document.hidden || !books.length) return; busy = true; const none = load('picNone', {});
     try {
       if (Lap.info || PC) try { const l = await Lap.call('api/covers'); if (Array.isArray(l) && l.length) { list = l; store('picList', l); } } catch { }
       let n = 0; for (const b of [...books]) {
-        if (b.kind !== 'audio' || b.online || url.has(b.key)) continue; const p = b.parts[0].f; if (p.shut || !/\.(?:opus|mp3|m4a|m4b|mp4)$/i.test(p.path)) continue; let blob = null, secs = none[p.path];
+        if (b.kind !== 'audio' || b.online || url.has(b.key) || load('picTried', {})[b.key] > 8e15) continue; const p = b.parts[0].f; if (p.shut || !/\.(?:opus|mp3|m4a|m4b|mp4)$/i.test(p.path)) continue; let blob = null, secs = none[p.path];
         try {
           if (secs === undefined) { const f = p.url && PC ? await far(p.url) : await p.get(); const x = await Small.pic(f); if (x) blob = (await small(x)).blob; else none[p.path] = secs = /\.opus$/i.test(p.path) ? Math.round(await Small.oggEnd(f) / 4800) / 10 : 0; if (++n % 20 === 0) store('picNone', none); await new Promise(r => setTimeout(r, 30)); }
           if (!blob && secs && (Lap.info || PC)) { const k = known(p.path, secs); if (k) blob = await fetchPic(k); }
           if (blob) { await idb('kv', 'readwrite', s => s.put(blob, 'pic|' + b.key)); show(b.key, blob); delete none[p.path]; }
         } catch { none[p.path] ??= 0; }
       }
-      store('picNone', none);
+      store('picNone', none); if (navigator.onLine) await online(18);
     } finally { busy = false; }
   }
   const soon = (t = 2500) => { clearTimeout(again); again = setTimeout(scan, t); };
   (async () => { try { const [k, v] = await Promise.all([idb('kv', 'readonly', s => s.getAllKeys(RANGE)), idb('kv', 'readonly', s => s.getAll(RANGE))]); k.forEach((x, i) => show(x.slice(4), v[i])); } catch { } later(() => soon(9000)); setInterval(scan, 300000); })();
-  return { get: k => url.get(k), drop: k => { url.delete(k); idb('kv', 'readwrite', s => s.delete('pic|' + k)).catch(() => { }); }, block, scan, soon, small, known, set list(l) { list = l; } };
+  return { get: k => url.get(k), drop: k => { url.delete(k); idb('kv', 'readwrite', s => s.delete('pic|' + k)).catch(() => { }); }, block, scan, soon, online, choose, small, known, set list(l) { list = l; } };
 })();

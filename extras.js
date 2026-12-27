@@ -129,7 +129,7 @@ $('pTools').onclick = () => {
   if (b.kind === 'audio' && PC && !b.own) { if (PC.voice.length || PC.words) add(`Make subtitles (${Words.lang(b) === 'hi' ? 'Hindi' : 'English'})`, job('subtitles', 'Making subtitles. See progress under Create.')); add('Save a cleaned-up copy', job('repair', 'Cleaning the sound. See progress under Create.')); }
   if (PC && PC.remote) add('Download to this phone', () => b.parts.flatMap(p => [p.f, ...Object.values(p.subs || {})]).forEach((f, i) => setTimeout(() => el('a', { href: f.url, download: f.path.split('/').pop() }).click(), i * 1200)));
   if (PC && PC.phone && !b.own) add('Send to phone', () => $('pPhone').click());
-  if (b.own) add('Delete from this device', () => $('pDel').click());
+  if (b.own) add('Delete from this device', () => $('pDel').click()); if (!b.online) box.append(Pics.choose(b));
   if (!box.childNodes.length) box.append(el('p', { className: 'dim', textContent: 'No extra tools for this book here. Subtitles and sound cleaning run on the laptop.' }));
 };
 
