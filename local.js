@@ -74,7 +74,7 @@ const Local = (() => {
     document.removeEventListener('visibilitychange', awake); active = null; await keepJobs(); paint(); go1();
   }
   async function make(j) {
-    const total = j.parts.reduce((a, p) => a + p.paras.flat().join(' ').length, 0) || 1; let done = 0, fresh = 0; const t0 = Date.now(), base = `Narrated ebooks/${j.name}/`;
+    const total = j.parts.reduce((a, p) => a + p.paras.flat().join(' ').length, 0) || 1; let done = 0, fresh = 0; const t0 = Date.now(), base = `Narrated ebooks/${j.name}/`; j.now = 0; for (const p of j.parts) j.now += (await idb('files', 'readonly', s => s.get(base + p.name + '.opus')))?.size || 0;
     for (const p of j.parts) {
       const len = p.paras.flat().join(' ').length, file = base + p.name; if (await hasFile(file + '.opus')) { done += len; continue; }
       const w = Ogg.writer(24000, { TITLE: p.name, ALBUM: j.name }), cues = []; let bit = null, k0 = 0, chars = 0; Flow.part(j.name, p.name);
