@@ -9,15 +9,21 @@ const Lap = {
     const near = !!PC, url = (near ? '' : `http://${this.at}/`) + path, o = { headers: { ...head }, signal: AbortSignal.timeout(wait) };
     if (!near) { o.headers['X-Key'] = this.cfg.k; o.targetAddressSpace = 'local'; }
     if (body !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = type; o.headers['X-Player'] = '1'; o.body = type === 'application/json' ? JSON.stringify(body) : body; }
-    const r = await fetch(url, o); if (raw && r.ok) return r.blob();
+    const r = await fetch(url, o); this.ok = Date.now(); if (raw && r.ok) return r.blob();
     const j = await r.json().catch(() => ({})); if (!r.ok) throw Error(j.error || 'The laptop reported an error'); return j;
   },
+  ok: 0, miss: 0,
+  /** Whether the laptop is really still there. Asked before someone waits for it: a phone that left the house must not keep hoping. */
+  async alive() {
+    if (PC) return true; if (!this.info) return false; if (Date.now() - this.ok < 15000) return true;
+    return this.asking ??= fetch(`http://${this.at}/api/hello`, { headers: { 'X-Key': this.cfg?.k }, targetAddressSpace: 'local', signal: AbortSignal.timeout(1200) }).then(r => { if (!r.ok) throw 0; this.ok = Date.now(); return true; }).catch(() => { this.info = null; this.miss = Date.now(); paintLap(); return false; }).finally(() => this.asking = null);
+  },
   async connect() {
-    if (PC) { this.info = PC; return true; }
+    if (PC) { this.info = PC; return true; } const brief = typeof Talk !== 'undefined' && Talk.engaged(); if (brief && !this.info && Date.now() - this.miss < 45000) return false; // it was looked for a moment ago
     const c = this.cfg; if (!c) { this.info = null; return false; }
-    const probe = async a => { const r = await fetch(`http://${a}/api/hello`, { headers: { 'X-Key': c.k }, targetAddressSpace: 'local', signal: AbortSignal.timeout(4000) }); const j = await r.json(); if (!r.ok || j.app !== 'audiobook-player') throw Error(); return [a, j]; };
-    try { const [a, j] = await Promise.any(c.a.map(probe)); this.at = a; this.info = j; store('laptop', { ...c, a: [...new Set([a, ...j.addresses, ...c.a])].slice(0, 8) }); }
-    catch { this.info = null; }
+    const probe = async a => { const r = await fetch(`http://${a}/api/hello`, { headers: { 'X-Key': c.k }, targetAddressSpace: 'local', signal: AbortSignal.timeout(brief ? 1500 : 4000) }); const j = await r.json(); if (!r.ok || j.app !== 'audiobook-player') throw Error(); return [a, j]; };
+    try { const [a, j] = await Promise.any(c.a.map(probe)); this.at = a; this.info = j; this.ok = Date.now(); store('laptop', { ...c, a: [...new Set([a, ...j.addresses, ...c.a])].slice(0, 8) }); }
+    catch { this.info = null; this.miss = Date.now(); }
     paintLap(); return !!this.info;
   },
   async need() {
@@ -409,7 +415,7 @@ async function command(t, o) {
   const near = books.map(b => ({ b, s: norm(t).filter(w => norm(b.title + ' ' + b.shelf).includes(w)).length })).sort((a, b) => b.s - a.s).slice(0, PC ? 150 : 45).map(x => x.b);
   // The small AI on a phone picks "play" far too easily, so it only chooses a book when the request is about one; anything else gets a plain answer.
   const bookish = /\b(?:play|listen|hear|read|start|put on|open|books?|audiobooks?|ebooks?|story|stories|novels?|recommend|suggest|library|recordings?|lectures?|talks? (?:by|on|about))\b|सुन|चला|बजा|पढ़|किताब|कहानी/i.test(t) || !!best(t, .75);
-  if ((!PC && !bookish) || o.talk && Dio.hurt(t)) { const a = (await AI.ask([{ role: 'system', content: (Dio.hurt(t) ? Dio.GENTLE : Talk.dio ? Dio.WHO + Dio.VARY : 'You are a warm, witty friend who knows philosophy.') + ' Answer in one to three short spoken sentences. No lists, no symbols. If you are not sure, say so.' }, ...Dio.past(Dio.hurt(t) ? 0 : Lap.info ? 3 : 1), { role: 'user', content: t }], { max: 130 })).replace(/[*_#`]+/g, '').replace(/\s+/g, ' ').trim(), end = Math.max(...['.', '!', '?', '।'].map(x => a.lastIndexOf(x))); const out = Dio.anew(end > 20 ? a.slice(0, end + 1) : a, t); if (!Dio.hurt(t)) Dio.heard(t, out); return { text: out, dio: true }; }
+  if ((!PC && !bookish) || o.talk && Dio.hurt(t)) { const a = (await AI.ask([{ role: 'system', content: (Dio.hurt(t) ? Dio.GENTLE : Talk.dio ? Dio.WHO + Dio.VARY : 'You are a warm, witty friend who knows philosophy.') + ' Answer in one to three short spoken sentences. No lists, no symbols. If you are not sure, say so.' }, ...Dio.past(Dio.hurt(t) ? 0 : Lap.info ? 3 : 1), { role: 'user', content: t }], { max: Lap.info ? 130 : 90, live: o.live })).replace(/[*_#`]+/g, '').replace(/\s+/g, ' ').trim(), end = Math.max(...['.', '!', '?', '।'].map(x => a.lastIndexOf(x))); const out = Dio.anew(end > 20 ? a.slice(0, end + 1) : a, t); if (!Dio.hurt(t)) Dio.heard(t, out); return { text: out, dio: true }; }
   let j; try { j = await AI.json([{ role: 'system', content: `You control an audiobook player${o.talk ? ' and talk with its listener. ' + (Talk.dio ? Dio.WHO + Dio.VARY : 'You are a witty, cheeky, warm friend') + ' Be brief and stay truthful' : ''}. Reply only with JSON: {"do":"play"|"find"|"google"|"related"|"answer","n":number,"q":"search words","say":"one or two short sentences"}.\n"play": pick the one book from the list that fits the request and give its number n.\n"find": the user wants a book that is not in the list; put title or author words in q.\n"google": the user wants current or factual information you are not sure about; put the search in q.\n"related": the user wants verses or scriptures about a subject; put the subject in q.\n"answer": anything else; answer in say.\nNever invent a book number.${cur ? '\nNow open: ' + cur.b.title : ''}\nBooks:\n${near.map((b, i) => `${i + 1}. ${b.title} (${b.shelf})`).join('\n')}` }, ...(o.talk ? Dio.past(3).map(m => m.role === 'assistant' ? { ...m, content: JSON.stringify({ do: 'answer', say: m.content }) } : m) : []), { role: 'user', content: t }], 220); } catch (e) { const b = best(t, .75) || byOsho(t); if (b) return act({ do: 'play', b }, o); if (o.talk && /^(?:who|what|when|where|why|how|tell me|क्या|कौन)/i.test(t)) return act({ do: 'google', q: t.replace(/^(?:who|what) (?:is|was|are|were) |^tell me about |\?$/gi, '') }, o); throw e; }
   const b = near[Math.round(j.n) - 1]; if (j.do === 'play' && b) return act({ do: 'play', b, say: j.say }, o); if ((j.do === 'find' || j.do === 'play') && (j.q || r?.q)) return act({ do: 'find', q: j.q || r.q }, o); if (['google', 'related'].includes(j.do) && j.q) return act({ do: j.do, q: j.q }, o); if (o.talk && j.say) { j.say = Dio.anew(String(j.say), t); Dio.heard(t, j.say); } return { ...await act({ do: 'answer', say: j.say }, o), dio: true };
 }
@@ -465,7 +471,7 @@ addEventListener('hashchange', route);
 })();
 
 // Finds the linked laptop again by itself, so that its voice takes over whenever it is near.
-if (!PC) { const find = async () => { if (document.hidden || !Lap.cfg || Lap.info) return; if (await Lap.connect() && await Natural.lapWarm()) say('Your laptop is connected and does the reading voice now.'); }; setTimeout(find, 2500); setInterval(find, 60000); const net = {}; for (const name of ['local-network', 'local-network-access']) navigator.permissions?.query({ name }).then(q => { const see = () => { net[name] = q.state; const v = Object.values(net); Lap.ask = !v.includes('granted') && (v.includes('denied') ? 'denied' : 'prompt'); Linking.paint(); if (q.state === 'granted') find(); }; q.onchange = see; see(); }).catch(() => { }); /* links the moment Allow is tapped */ document.addEventListener('visibilitychange', () => setTimeout(find, 800)); }
+if (!PC) { const find = async () => { if (document.hidden || !Lap.cfg || Lap.info) return; if (await Lap.connect() && await Natural.lapWarm()) say('Your laptop is connected and does the reading voice now.'); }; setTimeout(find, 2500); setInterval(find, 60000); let kind = navigator.connection?.type; const gone = () => { if (Lap.info) { Lap.info = null; paintLap(); } Lap.miss = 0; }; addEventListener('offline', gone); addEventListener('online', () => setTimeout(find, 1500)); navigator.connection?.addEventListener?.('change', () => { const k = navigator.connection.type; if (k !== kind) { kind = k; gone(); setTimeout(find, 1500); } }); const net = {}; for (const name of ['local-network', 'local-network-access']) navigator.permissions?.query({ name }).then(q => { const see = () => { net[name] = q.state; const v = Object.values(net); Lap.ask = !v.includes('granted') && (v.includes('denied') ? 'denied' : 'prompt'); Linking.paint(); if (q.state === 'granted') find(); }; q.onchange = see; see(); }).catch(() => { }); /* links the moment Allow is tapped */ document.addEventListener('visibilitychange', () => setTimeout(find, 800)); }
 
 // Ask the browser not to clear saved books when the phone runs low on space.
 if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});

@@ -36,13 +36,14 @@ const AI = (() => {
       if (!engine && !saved() && !confirm('Set up the phone AI? This downloads about 700 MB once. Use Wi-Fi. After that it works offline.')) return false;
       await load(note); return true;
     },
-    async ask(messages, { json = false, max = 700 } = {}) {
+    async ask(messages, { json = false, max = 700, live } = {}) {
       if (await PCINFO) {
         const r = await fetch('api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Player': '1' }, body: JSON.stringify({ messages, json, max }) });
         const j = await r.json(); if (!r.ok) throw Error(j.error || 'The AI did not answer'); return j.text;
       }
-      if (lapAi()) try { return (await Lap.call('api/ai', { body: { messages, json, max }, wait: 60000 })).text; } catch (e) { if (!saved() && !engine) throw e; }
-      await load();
+      if (lapAi() && await Lap.alive()) try { return (await Lap.call('api/ai', { body: { messages, json, max }, wait: 60000 })).text; } catch (e) { if (!saved() && !engine) throw e; }
+      if (!engine && !saved()) throw Error('Your laptop is out of reach, and the offline AI is not set up on this device yet. You find it in my settings.'); await load();
+      if (live) { let t = ''; for await (const c of await engine.chat.completions.create({ messages, max_tokens: max, temperature: .4, stream: true })) { const d = c.choices[0]?.delta?.content; if (d) live(t += d); } return t; }
       const r = await engine.chat.completions.create({ messages, max_tokens: max, temperature: json ? 0.1 : 0.4 });
       return r.choices[0].message.content;
     },
@@ -92,7 +93,7 @@ const Natural = (() => {
   /** The laptop voice; when the laptop does not answer, this device's own quick voice takes over at once. */
   async function lapMake(text, v) {
     const hit = await kept(v, text); if (hit) return { ...hit, by: 'laptop, saved here' };
-    try { const f = await lapPcm(text, v), dur = f.length / 24000; if (window.AudioEncoder && typeof Ogg !== 'undefined') keepClip(v, text, f, dur).catch(() => { }); return { blob: wav24(f), dur, by: 'your laptop' }; }
+    try { if (hurry && !await Lap.alive()) throw Error('The laptop is away'); const f = await lapPcm(text, v), dur = f.length / 24000; if (window.AudioEncoder && typeof Ogg !== 'undefined') keepClip(v, text, f, dur).catch(() => { }); return { blob: wav24(f), dur, by: 'your laptop' }; }
     catch (e) { lapRest = Date.now() + (hurry ? 90000 : 20000); if (!/slow/.test(e.message)) Lap.info = null; const q = nowQ(/fenrir|omega/.test(v) ? 'qd' + (DEVA.test(text) ? '_hi' : '_en') : qFor(v.slice(2), DEVA.test(text))); if (!qSaved().includes(q)) throw e; await qGet(q); return { ...await qpost({ text, voice: q }), by: 'this device' }; }
   }
   let tag = null; const who = t => { if (typeof PC === 'undefined' || document.hidden && !t) return; if (!tag) { tag = document.createElement('div'); tag.id = 'whoSpeaks'; tag.style.cssText = 'position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:60;padding:3px 12px;border-radius:99px;font-size:13px;background:var(--panel,#fff);color:var(--dim,#555);border:1px solid var(--line,#ddd);pointer-events:none'; document.body.append(tag); } clearTimeout(who.t); if (t) { tag.hidden = false; tag.textContent = 'Voice: ' + t; } else who.t = setTimeout(() => tag.hidden = true, 1500); };

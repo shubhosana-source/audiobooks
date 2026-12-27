@@ -176,7 +176,9 @@ const Talk = (() => {
     // A phone needs a moment to hand the microphone over when the wake phrase was using it.
     const go = () => { if (rec === r) { began = Date.now(); try { r.start(); } catch { } } }; open ? setTimeout(go, 300) : go();
   }
-  async function ears(stream) { if (PC || stream || Ear.offline(set.lang)) { if (!PC) { const k = set.lang === 'hi' ? 'hear-hi' : Ear.saved('cmd') || !Ear.offline(set.lang) ? 'cmd' : 'hear'; if (k === 'hear' && navigator.onLine && Date.now() - load('cmdAsked', 0) > 7e7) { store('cmdAsked', Date.now()); if (await Ear.ensure('cmd').catch(() => false)) say('Quick offline listening is ready'); } else Ear.ensure(k).catch(() => { }); } await openMic(stream); } else browserEars(); }
+  /** Makes everything ready that a first answer needs, so that nobody waits for it later. */
+  function prime() { Natural.warm(); setTimeout(() => { if (!PC && !Lap.info && AI.saved() && set.wake && !live()) AI.warm(); }, 6000); }
+  async function ears(stream) { prime(); if (PC || stream || Ear.offline(set.lang)) { if (!PC) { const k = set.lang === 'hi' ? 'hear-hi' : Ear.saved('cmd') || !Ear.offline(set.lang) ? 'cmd' : 'hear'; if (k === 'hear' && navigator.onLine && Date.now() - load('cmdAsked', 0) > 7e7) { store('cmdAsked', Date.now()); if (await Ear.ensure('cmd').catch(() => false)) say('Quick offline listening is ready'); } else Ear.ensure(k).catch(() => { }); } await openMic(stream); } else browserEars(); }
 
   /* ---- conversation ---- */
   async function heard(text) {
@@ -208,11 +210,14 @@ const Talk = (() => {
   const show = () => { $('tk').hidden = false; }, reply = t => { $('tkSay').textContent = t; };
   async function run(text, loud) {
     busy = true; clearTimeout(cmdT); deaf(true); const my = ++turn; show(); $('tkYou').textContent = `"${text}"`; reply(''); $('tkHits').textContent = ''; state('Thinking...'); const was = heldBook || live(), at = cur; halt();
-    const t0 = Date.now(), wait = ended ? t0 - ended : 0; let r, late; try { r = await Promise.race([command(text, { talk: true, was, hits: $('tkHits'), note: t => my === turn && reply(t) }), new Promise((_, no) => late = setTimeout(() => no(Error('That took too long, so I stopped. Please ask me again.')), 60000))]).finally(() => clearTimeout(late)); } catch (e) { r = { text: e.message, dio: true }; } if (set.who === 'diogenes' && loud) r.text = Dio.flavour(r.text || '', r, text);
+    if (!PC && Lap.info) Lap.alive(); // finds out in the meantime whether the laptop is still there
+    /* An answer that is still being written is shown as it grows, and spoken from its first sentence on. */
+    let begun = '', talking = null; const live1 = t => { if (my !== turn) return; t = t.replace(/[*_#`]+/g, '').replace(/\s+/g, ' ').trim(); reply(t); const s = !begun && t.match(/^.{25,}?[.!?\u0964](?=\s)/); if (s && loud && set.speak && set.who !== 'plain') { begun = s[0]; state('Speaking...'); talking = speakOut(begun).catch(() => { }); } };
+    const t0 = Date.now(), wait = ended ? t0 - ended : 0; let r, late; try { r = await Promise.race([command(text, { talk: true, was, hits: $('tkHits'), note: t => my === turn && reply(t), live: live1 }), new Promise((_, no) => late = setTimeout(() => no(Error('That took too long, so I stopped. Please ask me again.')), 60000))]).finally(() => clearTimeout(late)); } catch (e) { r = { text: e.message, dio: true }; } if (set.who === 'diogenes' && loud) r.text = Dio.flavour(r.text || '', r, text);
     if (loud && from) log({ heard: text, ms: wait, act: Date.now() - t0, note: (r.text || '').slice(0, 60) }); ended = 0; from = '';
     if (my !== turn) return; reply(r.text || ''); let resume = !r.more && (r.go || (r.keep !== false && was && cur === at));
     heldBook = !!r.more && was; if (r.text && set.speak && loud && !r.go) { // what you asked to hear starts at once, without a speech before it
-      state('Speaking...'); await speakOut(r.text); if (my !== turn) return; }
+      state('Speaking...'); if (talking) await talking; if (my !== turn) return; const left = begun && r.text.startsWith(begun) ? r.text.slice(begun.length).trim() : begun ? '' : r.text; if (left) await speakOut(left); if (my !== turn) return; }
     if (resume) again();
     // Says so when the sound did not start, and offers one tap, which browsers always accept.
     if (r.go) setTimeout(() => { if (my !== turn || live() || busy || !(Shl.held || cur?.ready)) return; reply('The sound did not start. Tap Play once.'); $('tkHits').replaceChildren(btn('Play', () => { again(); $('tkHits').textContent = ''; reply(''); }, true)); }, 2500);
@@ -227,7 +232,7 @@ const Talk = (() => {
   }
   async function speakOut(text) { Natural.hurry = true; const limit = setTimeout(() => mouth?.(), 9000 + text.length * 110); try { await speakOut1(text); } finally { clearTimeout(limit); Natural.hurry = false; } }
   async function speakOut1(text) {
-    const my = turn, bits = text.replace(/https?:\S+/g, '').match(/[^.!?\u0964]+[.!?\u0964]*\s*/g)?.map(s => s.trim()).filter(Boolean) || [], hindi = /[\u0900-\u097F]/, lines = []; for (const b of bits) if (lines.length && (lines.length > 1 || lines[0].length < 8) && (lines.at(-1) + b).length < 90) lines[lines.length - 1] += ' ' + b; else lines.push(b);
+    const my = turn, [body, remark] = set.voice === 'diogenes' ? Dio.split(text) : [text, ''], bits = body.replace(/https?:\S+/g, '').match(/(?:[^.!?\u0964]|\.(?=\d))+[.!?\u0964]*\s*/g)?.map(s => s.trim()).filter(Boolean) || [], hindi = /[\u0900-\u097F]/, lines = []; for (const b of bits) if (lines.length && (lines.length > 1 || lines[0].length < 8) && (lines.at(-1) + b).length < 90) lines[lines.length - 1] += ' ' + b; else lines.push(b); if (remark) lines.push(remark);
     const studio = set.voice === 'studio' && near()?.talk, c = studio ? new AudioContext() : null;
     const get = t => studio && !hindi.test(t) ? Lap.call('api/speak', { body: { text: t }, raw: true, wait: 60000 }).then(b => b.arrayBuffer()).catch(() => null) : null; let next = get(lines[0] || '');
     try {
@@ -290,7 +295,13 @@ const Talk = (() => {
   /** Says something the assistant was not asked just now, such as a finished book. */
   async function tell(t) { if (set.who === 'diogenes') t = Dio.flavour(t); say(t); if (busy || mode !== 'idle' || $('tk').hidden) return; reply(t); if (!set.speak) return; const was = live(); halt(); busy = true; deaf(true); const my = ++turn; await speakOut(t); if (my !== turn) return; busy = false; deaf(false); if (was) again(); rest(); }
   setTimeout(setup);
-  return { engaged: () => mode === 'ask' || mode === 'teach' || busy || Date.now() - touched < 2500, get taught() { return mine1; }, get dio() { return set.who === 'diogenes'; }, open, run, tell, woke, ears, hush, tap: null, get set() { return set; }, change: keepSet, get mode() { return mode; } };
+  /** In quiet moments his remarks are spoken into a drawer, one at a time, so that later they need no making. */
+  if (!PC && Natural.handheld) (async () => {
+    const nap = ms => new Promise(r => setTimeout(r, ms)); await nap(45000); let bad = 0;
+    for (const l of Dio.LINES) { while (document.hidden || engaged() || live() || !$('player').hidden) await nap(5000); if (set.voice !== 'diogenes') return; try { const n = await Natural.stock(Dio.voice(l, false)); if (n === null) return; if (n) await nap(1500); } catch { if (++bad > 3) return; await nap(20000); } }
+  })();
+  function engaged() { return mode === 'ask' || mode === 'teach' || busy || Date.now() - touched < 2500; }
+  return { engaged, get taught() { return mine1; }, get dio() { return set.who === 'diogenes'; }, open, run, tell, woke, ears, hush, tap: null, get set() { return set; }, change: keepSet, get mode() { return mode; } };
 })();
 
 /* ---------- what was just said, and what it relates to ---------- */

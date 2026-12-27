@@ -80,5 +80,7 @@ const Dio = (() => {
   const care = t => DANGER.test(t) ? { text: /[\u0900-\u097F]/.test(t) ? 'मुझे खुशी है कि आपने यह बताया। आप अभी अकेले न रहें। अगर आप खतरे में हैं तो तुरंत अपने आपातकालीन नंबर पर फोन करें, या किसी भरोसेमंद व्यक्ति को अभी बताएं। findahelpline.com पर आपके देश की मुफ्त हेल्पलाइन मिलेगी।' : 'I am glad you told me, and I am not joking now. Please do not stay alone with this. If you might act on it, call your emergency number right away. Otherwise call someone you trust, or a free helpline; findahelpline.com lists one for your country. You matter, and people will want to help you.', dio: true, more: false } : null;
   const GENTLE = 'You are a kind, calm friend. The listener is hurting. Never joke, tease, criticise, lecture or tell them what they should feel. First acknowledge the feeling warmly in one sentence. Then say one gentle, practical thing, such as talking to someone they trust, and offer to play something soothing. Plain words, no lists.';
   const chat = /^(?:who are you|what(?:'s| is) your name|introduce yourself|are you diogenes)\b/i;
-  return { care, hurt: t => HURT.test(t), GENTLE, WHO, flavour, voice, VARY, anew, past, heard, hello: () => pick('hello'), self: t => chat.test(t) ? pick('me') : '' };
+  /** Splits off a remark of his own at the end, so that its ready-made sound can be used. */
+  const LINES = [...new Set(Object.values(LINE).flat())].sort((a, b) => b.length - a.length), split = t => { const l = LINES.find(x => t.endsWith(x)); return l ? [t.slice(0, -l.length).trim(), l] : [t.trim(), '']; };
+  return { LINES, split, care, hurt: t => HURT.test(t), GENTLE, WHO, flavour, voice, VARY, anew, past, heard, hello: () => pick('hello'), self: t => chat.test(t) ? pick('me') : '' };
 })();
