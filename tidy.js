@@ -78,11 +78,11 @@ const Small = (() => {
   /** Length of an Ogg file, from its last page. */
   async function oggEnd(f) { const b = await bytes(f, f.size - 200000, f.size), v = new DataView(b.buffer); for (let i = b.length - 27; i >= 0; i--) if (b[i] === 79 && b[i + 1] === 103 && b[i + 2] === 103 && b[i + 3] === 83) return Number(v.getBigInt64(i + 6, true)); return 0; }
   /** What a file really is, whatever its name says. */
-  async function open(f) {
+  async function open(f, quick) {
     const b = await bytes(f, 0, 64), t = str(b, 0, 4); let o = { video: false, tags: {}, src: null };
     if (str(b, 4, 4) === 'ftyp') o = await mp4(f); else if (u32(b, 0) === 0x1A45DFA3) o = await webm(f); else if (t === 'RIFF') o.src = await wav(f);
     else if (t === 'OggS') { const h = await bytes(f, 0, 100); if (str(h, 28, 8) === 'OpusHead') { o.opus = true; o.secs = await oggEnd(f) / 48000; if (o.secs < 1) throw Error('the file is not complete'); } }
-    else if (t !== 'fLaC') { o.tags = await id3tags(f); const aac = b[0] === 255 && (b[1] & 0xF6) === 0xF0; o.src = await framed(f, aac) || (aac ? null : await framed(f, true)); }
+    else if (t !== 'fLaC') { o.tags = await id3tags(f); if (quick && f.size > 12e6) { const a = id3(b), m = await framed(f.slice(0, a + (2 << 20)), false); if (m) { o.secs = m.table ? m.table.frames * m.spf / m.hz : (f.size - m.at[0]) / ((m.at[m.n] - m.at[0]) / (m.n * m.spf / m.hz)); o.kbps = f.size * 8 / o.secs / 1000; return o; } } /* for the list the beginning is enough; the whole file is read when it is made small */ const aac = b[0] === 255 && (b[1] & 0xF6) === 0xF0; o.src = await framed(f, aac) || (aac ? null : await framed(f, true)); }
     if (o.src) o.secs = o.src.n * o.src.spf / o.src.hz; o.secs ||= await Auto.dur(f); if (!(o.secs > 0)) throw Error('this is not a recording that can be read here'); o.kbps = f.size * 8 / o.secs / 1000; return o;
   }
   const loud = p => { let s = 0; for (const x of p) s += x * x; return Math.sqrt(s / (p.length || 1)); };
@@ -144,11 +144,12 @@ const Tidy = (() => {
   let total = 0; const known = new Map();
   async function look(mine) {
     await sectionsReady; const all = []; await walk(dirs[0], '', all); const T = tops(), s = seen(), first = !load('tidySeed', 0), out = [], ok = [], names = new Set(all.map(f => f.path)); total = all.length; if (T.size < 3) throw Error('the section names are missing');
-    for (const f of all) {
+    let at = 0, told = Date.now(); for (const f of all) {
+      at++; if (Date.now() - told > 1500) { told = Date.now(); info = `Looking through your folder: ${at} of ${all.length} files.`; line.textContent = info; }
       const p = f.path; if (mine.has(p)) continue; const loose = !p.includes('/') || !T.has(p.split('/')[0]), snd = SOUND.test(p); if (!snd && !(loose && TEXT.test(p))) continue; if (!loose && /\.opus$/i.test(p) && (first || s.has(p))) { if (first) ok.push(p); continue; }
       let file; try { file = await f.get(); } catch { continue; } const m = mark(p, file.size); if (s.has(m) || !file.size) continue; if (sizes[p] !== file.size) { sizes[p] = file.size; again(); continue; } // still being copied
       if (!snd) { if (!/^(?:readme|license|info)\b/i.test(p.split('/').pop()) && !SOUND.test([...names].find(x => x !== p && noext(x) === noext(p)) || '')) out.push({ path: p, size: file.size, loose, kind: 'text', o: { tags: {} } }); continue; }
-      try { const o = known.get(m) || await Small.open(file); known.set(m, { kbps: o.kbps, video: o.video, opus: o.opus, secs: o.secs, tags: o.tags }); if (!loose && o.kbps <= FAT && !o.video) { ok.push(m); if (/\.opus$/i.test(p)) ok.push(p); continue; } out.push({ path: p, size: file.size, loose, kind: o.video ? 'video' : 'audio', small: o.opus && o.kbps <= FAT, secs: o.secs, o: { tags: o.tags } }); } catch (e) { ok.push(m); say(p.split('/').pop() + ': ' + e.message + '. It was left as it is.'); }
+      try { const o = known.get(m) || await Small.open(file, true); known.set(m, { kbps: o.kbps, video: o.video, opus: o.opus, secs: o.secs, tags: o.tags }); if (!loose && o.kbps <= FAT && !o.video) { ok.push(m); if (/\.opus$/i.test(p)) ok.push(p); continue; } out.push({ path: p, size: file.size, loose, kind: o.video ? 'video' : 'audio', small: o.opus && o.kbps <= FAT, secs: o.secs, o: { tags: o.tags } }); } catch (e) { ok.push(m); say(p.split('/').pop() + ': ' + e.message + '. It was left as it is.'); }
     }
     if (ok.length) note(...ok); store('tidySeed', 1); return out;
   }
