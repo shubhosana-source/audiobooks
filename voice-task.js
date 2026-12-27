@@ -35,6 +35,7 @@ const SOUND = [['dʒ', 'ʤ'], ['tʃ', 'ʧ'], ['dz', 'ʣ'], ['ts', 'ʦ'], ['aɪ',
 let speakMod;
 /** Turns Hindi or Sanskrit writing into sounds, one line per piece of text. */
 async function sounds(lines) {
+  lines = lines.replace(/^[\s\-\u2010-\u2015]+/, ''); if (!lines) return '';
   speakMod ??= WebAssembly.compileStreaming(fetch(new URL('voice/lib/espeak-ng.wasm', location.href)));
   const mod = await speakMod, e = await Speak({ instantiateWasm: (imp, cb) => { WebAssembly.instantiate(mod, imp).then(i => cb(i, mod)); return {}; }, print() { }, printErr() { }, arguments: ['--phonout', 'g', '-q', '-b', '1', '--ipa', '-v', 'hi', lines] });
   return e.FS.readFile('g', { encoding: 'utf8' }).split('\n').join(' ');

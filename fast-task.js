@@ -32,6 +32,7 @@ async function big1(c, u, tell) {
 }
 const get = v => have[v] ??= (async () => { const cfg = await (await file(V[v] + '.onnx.json')).json(), s = await ort.InferenceSession.create(new Uint8Array(await (await file(V[v] + '.onnx', v)).arrayBuffer()), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }); return { cfg, s }; })().catch(e => { delete have[v]; throw e; });
 async function sounds(t, lang) {
+  t = t.replace(/^[\s\-\u2010-\u2015]+/, ''); if (!t) return ''; // a dash in front would be taken for a command
   speakMod ??= WebAssembly.compileStreaming(net('voice/lib/espeak-ng.wasm')); const mod = await speakMod;
   const e = await Speak({ instantiateWasm: (imp, cb) => { WebAssembly.instantiate(mod, imp).then(i => cb(i, mod)); return {}; }, print() { }, printErr() { }, arguments: ['--phonout', 'g', '-q', '-b', '1', '--ipa', '-v', lang, t] }); return e.FS.readFile('g', { encoding: 'utf8' }).replace(/\([a-z-]+\)/g, '').split('\n').join(' ').trim();
 }
