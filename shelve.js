@@ -119,3 +119,45 @@ const Linking = (() => {
   }
   return { card, paint, open };
 })();
+
+/* The pictures of the books. They come out of the recordings themselves, or from the laptop, and are kept on this device. The name of the book always stays on the cover. */
+window.Pics = (() => {
+  const url = new Map(), RANGE = IDBKeyRange.bound('pic|', 'pic|\uffff'); let busy = false, list = load('picList', []), again = 0;
+  /** Cuts off black bars at the sides and makes the picture small. */
+  async function small(bytes, max = 43000) {
+    const b = await createImageBitmap(new Blob([bytes])), t = new OffscreenCanvas(160, 90), c = t.getContext('2d', { willReadFrequently: true }); c.drawImage(b, 0, 0, 160, 90); const d = c.getImageData(0, 0, 160, 90).data, dark = x => { for (let y = 0; y < 90; y++) { const i = (y * 160 + x) * 4; if (d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11 > 26) return false; } return true; };
+    let a = 0, z = 159; while (a < 70 && dark(a)) a++; while (z > 90 && dark(z)) z--; if (!(a > 8 && 159 - z > 8)) { a = 0; z = 159; } else { a += .5; z -= .5; } const sx = a * b.width / 160, sw = (z + 1 - a) * b.width / 160, k = Math.min(1, 480 / Math.max(sw, b.height)), o = new OffscreenCanvas(Math.round(sw * k), Math.round(b.height * k)); o.getContext('2d').drawImage(b, sx, 0, sw, b.height, 0, 0, o.width, o.height); b.close();
+    for (const q of [.8, .65, .5, .3]) { const j = await o.convertToBlob({ type: 'image/jpeg', quality: q }); if (j.size <= max) return { blob: j, w: o.width, h: o.height }; } throw Error('too large');
+  }
+  const words = t => new Set((t.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}]{3,}/gu) || []).filter(w => !/^(?:the|and|for|full|audiobooks?|audio|book|hindi|with|text|read|complete|philosophy|free|part|volume|osho|geeta|darshan|from|opus|talk)$/.test(w)));
+  /** The laptop's picture for a recording of this length whose name shares a word. Length alone is not enough. */
+  function known(path, secs) { const w = words(path); let best = null, top = 0; for (const [n, s, f] of list) if (Math.abs(s - secs) < 1.5) { const k = [...words(n)].filter(x => w.has(x)).length; if (k > top) { top = k; best = f; } } return best; }
+  const fetchPic = f => Lap.call('api/cover/' + f, { raw: true });
+  function show(key, blob) { const old = url.get(key); url.set(key, URL.createObjectURL(blob)); if (old) setTimeout(() => URL.revokeObjectURL(old), 60000); const b = books.find(b => b.key === key); if (b) for (const e of document.querySelectorAll('.cov')) if (e.dataset.k === key) e.replaceWith(cover(b)); }
+  /** The picture as a tag for the small file, so that it travels with the recording. */
+  async function block(f, path, secs) {
+    let p = await Small.pic(f); if (!p) { const k = known(path, secs); if (!k) return null; p = new Uint8Array(await (await fetchPic(k)).arrayBuffer()); }
+    const { blob, w, h } = await small(p), d = new Uint8Array(await blob.arrayBuffer()), b = new Uint8Array(42 + d.length), v = new DataView(b.buffer); v.setUint32(0, 3); v.setUint32(4, 10); b.set(new TextEncoder().encode('image/jpeg'), 8); v.setUint32(22, w); v.setUint32(26, h); v.setUint32(30, 24); v.setUint32(38, d.length); b.set(d, 42); let s = ''; for (let i = 0; i < b.length; i += 8190) s += btoa(String.fromCharCode(...b.subarray(i, i + 8190))); return s;
+  }
+  /** On the laptop a file is read piece by piece over the page's own connection. */
+  const far = async u => { const r = await fetch(u, { headers: { Range: 'bytes=0-1' } }), size = +(r.headers.get('content-range') || '').split('/')[1]; return { size, slice: (a, z) => ({ arrayBuffer: async () => a >= z ? new ArrayBuffer(0) : (await fetch(u, { headers: { Range: `bytes=${a}-${z - 1}` } })).arrayBuffer() }) }; };
+  /** Looks once at every recording that has no picture yet. */
+  async function scan() {
+    if (busy || document.hidden || !books.length) return; busy = true; const none = load('picNone', {});
+    try {
+      if (Lap.info || PC) try { const l = await Lap.call('api/covers'); if (Array.isArray(l) && l.length) { list = l; store('picList', l); } } catch { }
+      let n = 0; for (const b of [...books]) {
+        if (b.kind !== 'audio' || b.online || url.has(b.key)) continue; const p = b.parts[0].f; if (p.shut || !/\.(?:opus|mp3|m4a|m4b|mp4)$/i.test(p.path)) continue; let blob = null, secs = none[p.path];
+        try {
+          if (secs === undefined) { const f = p.url && PC ? await far(p.url) : await p.get(); const x = await Small.pic(f); if (x) blob = (await small(x)).blob; else none[p.path] = secs = /\.opus$/i.test(p.path) ? Math.round(await Small.oggEnd(f) / 4800) / 10 : 0; if (++n % 20 === 0) store('picNone', none); await new Promise(r => setTimeout(r, 30)); }
+          if (!blob && secs && (Lap.info || PC)) { const k = known(p.path, secs); if (k) blob = await fetchPic(k); }
+          if (blob) { await idb('kv', 'readwrite', s => s.put(blob, 'pic|' + b.key)); show(b.key, blob); delete none[p.path]; }
+        } catch { none[p.path] ??= 0; }
+      }
+      store('picNone', none);
+    } finally { busy = false; }
+  }
+  const soon = (t = 2500) => { clearTimeout(again); again = setTimeout(scan, t); };
+  (async () => { try { const [k, v] = await Promise.all([idb('kv', 'readonly', s => s.getAllKeys(RANGE)), idb('kv', 'readonly', s => s.getAll(RANGE))]); k.forEach((x, i) => show(x.slice(4), v[i])); } catch { } later(() => soon(9000)); setInterval(scan, 300000); })();
+  return { get: k => url.get(k), drop: k => { url.delete(k); idb('kv', 'readwrite', s => s.delete('pic|' + k)).catch(() => { }); }, block, scan, soon, small, known, set list(l) { list = l; } };
+})();
