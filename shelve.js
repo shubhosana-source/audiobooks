@@ -85,7 +85,7 @@ const Both = (() => {
   /** The Sync now button: the same round, and an answer in words. */
   async function now() {
     if (!Lap.cfg) { Linking.open(); return ''; } if (!dirs.length) return 'Choose your audiobook folder first, on the main page.';
-    if (locked.includes(dirs[0])) return 'Press Open Audiobooks on the main page first.'; if (!await Shelve.can(dirs[0]) && !await Shelve.ask(dirs[0])) return 'Android has to allow saving into the folder first.';
+    if (locked.includes(dirs[0]) && !await unlock()) return 'Android needs you to press Allow, so the folder can be opened.'; if (!await Shelve.can(dirs[0]) && !await Shelve.ask(dirs[0])) return 'Android has to allow saving into the folder first.';
     if (busy) return 'Already syncing. New audiobooks appear when they have arrived.';
     const n = await run(); return fault || (n ? `${n} new ${n > 1 ? 'files' : 'file'} saved on this device.` : 'Everything is up to date.');
   }
