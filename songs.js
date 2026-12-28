@@ -1,17 +1,17 @@
 'use strict';
 /* Songs and dohas by poet, with YouTube songs that play inside the app and archive recordings that can be kept offline. */
 const Songs = (() => {
-  let D = [], at = load('songPoet', 'kabir'), q = '', only = false, open = new Set(), list = [], now = -1, box = null, reading = 0, DY = null, slowT = 0;
+  let D = [], at = load('songPoet', 'kabir'), q = '', only = false, open = new Set(), list = [], now = -1, box = null, reading = 0, DY = null, slowT = 0, held = false; const drop = () => { held = false; };
   const NC = 'https://www.youtube-nocookie.com', saved = () => load('songSaved', []), all = () => D.flatMap(p => p.items);
   const ready = fetch('songs.json').then(r => { if (!r.ok) throw Error(); return r.json(); }).then(j => { D = j; if (!D.some(p => p.id === at)) at = D[0].id; if (view === 'songs') draw(); }).catch(() => { });
   const watchUrl = id => 'https://www.youtube.com/watch?v=' + id, findUrl = t => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(t);
   const link = (t, u) => el('a', { className: 'plainlink', href: u, target: '_blank', rel: 'noopener', textContent: t });
 
   /* ---- the YouTube player: it stays open while you move around the app ---- */
-  function close() { box?.remove(); box = null; list = []; now = -1; document.body.classList.remove('yt'); }
+  function close() { drop(); box?.remove(); box = null; list = []; now = -1; document.body.classList.remove('yt'); }
   function play(l, i = 0) {
     if (!navigator.onLine) return say('YouTube needs internet. Saved recordings play offline from your Library.');
-    hushRead(); stop(); Shl.hush(); list = l; now = i; const [id, title] = list[i];
+    drop(); hushRead(); stop(); Shl.hush(); list = l; now = i; const [id, title] = list[i];
     if (!box) { box = el('div', { id: 'ytp', role: 'region', ariaLabel: 'YouTube player' }); document.body.append(box); document.body.classList.add('yt'); }
     const f = el('iframe', { title, allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' }); f.setAttribute('credentialless', '');
     f.onload = () => f.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), NC);
@@ -107,8 +107,8 @@ const Songs = (() => {
       if (only) { const s = saved(), l = D.flatMap(p => p.items.filter(x => s.includes(x.id)).map(x => [x, p])); out.replaceChildren(...(l.length ? cards(l) : [el('p', { className: 'dim', textContent: 'Nothing saved yet. Open a song and press Save.' })])); return; }
       const p = D.find(p => p.id === at), tracks = p.items.map(x => x.yt[0]).filter(Boolean);
       out.replaceChildren(el('div', { className: 'box' }, el('h2', { textContent: `${p.name} · ${p.native}` }), el('p', { className: 'dim', textContent: p.about }), row(btn('Play all songs', () => play(tracks), true), p.id === 'kabir' ? btn('Read 500 dohas', kabir) : '')),
-        ...cards(p.items.map(x => [x, p])), el('h3', { textContent: 'Recordings you can keep offline' }),
-        el('p', { className: 'dim', textContent: p.rec.length ? 'Shared for free personal use by India\'s National Cultural Audiovisual Archives, on Internet Archive (CC BY-NC).' : 'None found yet with a clear free licence. The words and meanings here open offline.' }), ...p.rec.map(recording));
+        ...cards(p.items.map(x => [x, p])), el('h3', { textContent: 'Recordings that play in the background' }),
+        el('p', { className: 'dim', textContent: p.rec.length ? 'These keep playing with the screen off, like your audiobooks, and can be saved for offline. YouTube songs stop when you leave the app, because YouTube allows only its own app to do that. Shared for free personal use by India\'s National Cultural Audiovisual Archives, on Internet Archive (CC BY-NC).' : 'None found yet with a clear free licence. The words and meanings here open offline.' }), ...p.rec.map(recording));
     }
     lib.append(inp, chips, out); fill();
   }
@@ -162,7 +162,7 @@ const S = 'Kabir Vani (Hindi)'; try {
   /** Returns null when the request is not about a song, so everything else works as before. */
   async function ask(t, o) {
     t = t.trim().replace(/[.!?।]+$/, '');
-    if (box) { if (/^(?:pause|stop|wait|hold on|रुको)(?: (?:it|this|the)?(?: ?(?:song|music|video))?)?$/i.test(t)) { yt('pauseVideo'); return { text: 'Paused.', keep: false }; } if (/^(?:resume|continue|play)(?: (?:it|this|the))?(?: ?(?:song|music|video))?$/i.test(t)) { yt('playVideo'); return { text: '', keep: false }; } if (/^(?:play )?(?:the )?next(?: (?:song|one|version))?$/i.test(t) && now < list.length - 1) { play(list, now + 1); return { text: '', keep: false }; } if (/^close(?: (?:it|this|the))?(?: ?(?:song|music|video|player|youtube))?$/i.test(t)) { close(); return { text: 'Closed.', keep: false }; } }
+    if (box) { if (/^(?:pause|stop|wait|hold on|रुको)(?: (?:it|this|the)?(?: ?(?:song|music|video))?)?$/i.test(t)) { drop(); yt('pauseVideo'); box.dataset.state = '2'; return { text: 'Paused.', keep: false }; } if (/^(?:resume|continue|play)(?: (?:it|this|the))?(?: ?(?:song|music|video))?$/i.test(t)) { yt('playVideo'); return { text: '', keep: false }; } if (/^(?:play )?(?:the )?next(?: (?:song|one|version))?$/i.test(t) && now < list.length - 1) { play(list, now + 1); return { text: '', keep: false }; } if (/^close(?: (?:it|this|the))?(?: ?(?:song|music|video|player|youtube))?$/i.test(t)) { close(); return { text: 'Closed.', keep: false }; } }
     const m = t.match(/^(?:(?:please|can you|could you|now|hey) )*(?:play|sing|find|search(?: for)?|look for|listen to|put on|i want to (?:hear|listen to)|i wanna (?:hear|listen to)|let me hear|suggest)\s+(?:me\s+)?(.+)$/i) || t.match(/^(.+?)\s*(?:सुनाओ|बजाओ|चलाओ|শোনাও|চালাও|বাজাও)$/); if (!m) return null;
     await ready; if (!D.length) return null; let q = m[1]; const w = whoIn(q), says = SONG.test(q) || /youtube/i.test(q) && !/audio ?book|\bbook\b/i.test(q), by = !w && q.match(/\b(?:by|sung by|in the voice of)\s+(.+)$/i)?.[1]?.replace(/\bversion$/i, '').trim();
     if (!w && !says && /audio ?book|\bbooks?\b|\bosho\b|\bchapter\b|\bverse\b/i.test(q) || /^(?:it|this|that|again)$/i.test(q)) return null; if (/\d/.test(q) && !w && !by) return null;
@@ -179,5 +179,9 @@ const S = 'Kabir Vani (Hindi)'; try {
   }
   $('bTalk').addEventListener('click', () => yt('pauseVideo')); // so that the microphone hears you and not the song
   SECT.songs = paint;
-  return { play, close, forVerse, hits, ready, ask, get D() { return D; }, get box() { return box; } };
+  /* A song counts as something playing: the microphone, copying and other heavy work rest meanwhile, or the sound would cut in and out. */
+  const on = () => !!box && !['0', '2'].includes(box.dataset.state) && !!box.querySelector('iframe');
+  $('bTalk').addEventListener('click', () => { held = on(); if (box) box.dataset.state = '2'; }, true);
+  const release = () => { if (held && box) { yt('playVideo'); box.dataset.state = '3'; } held = false; };
+  return { on, release, play, close, forVerse, hits, ready, ask, get D() { return D; }, get box() { return box; } };
 })();

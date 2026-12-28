@@ -105,7 +105,7 @@ const Talk = (() => {
   /* Android can hand a page a microphone that gives only silence, when another app is holding it. */
   let silent = 0, tries = 0;
   /* An open microphone can change the volume on Android and on Bluetooth headphones, so it rests while something is playing. */
-  const may = () => set.during || !live();
+  const may = () => !Songs.on() && (set.during || !live());
   setInterval(() => { if (document.hidden || mode !== 'idle' || busy) return; if (mic && !mic.test && !may()) { closeMic(); state('Listening again when you pause'); lit(); } else if (set.wake && !mic && !rec && may() && navigator.userActivation?.hasBeenActive && $('tkState').textContent === 'Listening again when you pause') { state('Assistant'); ears().then(rest, () => { }); } }, 700);
   function again1() { closeMic(); setTimeout(() => { if (set.wake && !mic && !rec && mode === 'idle' && !busy && !document.hidden && may()) ears().then(rest, () => { }); }, 1200); }
   function level(x) {
@@ -197,7 +197,7 @@ const Talk = (() => {
   /** Nothing was said. A question that is waiting for a yes or no stays on the screen, and is listened for once more. */
   let missed = null;
   function quiet() { if (asking) { if (missed !== asking) { missed = asking; return listen(); } return rest(); } reply('I did not hear anything. Tap the microphone and try again.'); rest(); }
-  function rest() { mode = 'idle'; own = false; clearTimeout(cmdT); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); else if (!may()) { closeMic(); state('Listening again when you pause'); } else if (!mic && !rec && !document.hidden && navigator.userActivation?.hasBeenActive) ears().then(() => { if (mode === 'idle' && !busy) state(`Say "${set.words.split(',')[0].trim()}"`); lit(); }, () => { }); lit(); }
+  function rest() { mode = 'idle'; own = false; clearTimeout(cmdT); Songs.release(); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); else if (!may()) { closeMic(); state('Listening again when you pause'); } else if (!mic && !rec && !document.hidden && navigator.userActivation?.hasBeenActive) ears().then(() => { if (mode === 'idle' && !busy) state(`Say "${set.words.split(',')[0].trim()}"`); lit(); }, () => { }); lit(); }
   /** While it waits for the phrase the screen stays on, because a phone stops listening when the screen goes off. */
   let bulb = null, asked1 = false, asked2 = false;
   async function lit() { const on = set.wake && !!(mic || rec) && !document.hidden; $('bTalk')?.classList.toggle('ear', on); try { if (on && (!bulb || bulb.released)) bulb = await navigator.wakeLock?.request('screen'); else if (!on && bulb) { bulb.release(); bulb = null; } } catch { } }
@@ -298,7 +298,7 @@ const Talk = (() => {
   /** In quiet moments his remarks are spoken into a drawer, one at a time, so that later they need no making. */
   if (!PC && Natural.handheld) (async () => {
     const nap = ms => new Promise(r => setTimeout(r, ms)); await nap(45000); let bad = 0;
-    for (const l of Dio.LINES) { while (document.hidden || engaged() || live() || !$('player').hidden) await nap(5000); if (set.voice !== 'diogenes') return; try { const n = await Natural.stock(Dio.voice(l, false)); if (n === null) return; if (n) await nap(1500); } catch { if (++bad > 3) return; await nap(20000); } }
+    for (const l of Dio.LINES) { while (document.hidden || engaged() || live() || Songs.on() || !$('player').hidden) await nap(5000); if (set.voice !== 'diogenes') return; try { const n = await Natural.stock(Dio.voice(l, false)); if (n === null) return; if (n) await nap(1500); } catch { if (++bad > 3) return; await nap(20000); } }
   })();
   function engaged() { return mode === 'ask' || mode === 'teach' || busy || Date.now() - touched < 2500; }
   return { engaged, get taught() { return mine1; }, get dio() { return set.who === 'diogenes'; }, open, run, tell, woke, ears, hush, tap: null, get set() { return set; }, change: keepSet, get mode() { return mode; } };

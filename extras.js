@@ -5,8 +5,8 @@ const SITE = 'https://shubhosana-source.github.io/audiobooks/'; // web address o
 /* ---------- laptop link (same Wi-Fi or USB tethering) ---------- */
 const Lap = {
   info: null, at: '', get cfg() { return load('laptop', null); },
-  async call(path, { body, type = 'application/json', raw, wait = 30000, head } = {}) {
-    const near = !!PC, url = (near ? '' : `http://${this.at}/`) + path, o = { headers: { ...head }, signal: AbortSignal.timeout(wait) };
+  async call(path, { body, type = 'application/json', raw, wait = 30000, head, stop } = {}) {
+    const near = !!PC, url = (near ? '' : `http://${this.at}/`) + path, o = { headers: { ...head }, signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(wait)]) : AbortSignal.timeout(wait) };
     if (!near) { o.headers['X-Key'] = this.cfg.k; o.targetAddressSpace = 'local'; }
     if (body !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = type; o.headers['X-Player'] = '1'; o.body = type === 'application/json' ? JSON.stringify(body) : body; }
     const r = await fetch(url, o); this.ok = Date.now(); if (raw && r.ok) return r.blob();
@@ -65,7 +65,7 @@ $('lapBooks').onclick = async () => {
     if (!box.childNodes.length) box.textContent = 'The laptop library is empty.';
   } catch (e) { box.textContent = e.message; }
 };
-async function grab(p) { const b = await Lap.call('media/' + p.split('/').map(encodeURIComponent).join('/'), { raw: true, wait: 900000 }); await navigator.storage?.persist?.(); await idb('files', 'readwrite', s => s.put(b, p)); }
+async function grab(p, stop) { const b = await Lap.call('media/' + p.split('/').map(encodeURIComponent).join('/'), { raw: true, wait: 900000, stop }); await navigator.storage?.persist?.(); await idb('files', 'readwrite', s => s.put(b, p)); }
 
 /* ---------- ebook to audiobook with the laptop voice ---------- */
 /** Cuts a sentence that is too long for one breath, at a comma or a joining word if there is one. */
@@ -467,7 +467,7 @@ addEventListener('hashchange', route);
   if (PC) { $('bFolder').hidden = true; $('tScan').hidden = !PC.ocr; watch(); if (!PC.remote) Lap.call('api/link').then(paintLink).catch(() => { }); }
   else { try { dirs = await idb('kv', 'readonly', s => s.get('dirs')) || []; const old = !dirs.length && await idb('kv', 'readonly', s => s.get('dir')); if (old) dirs = [old]; } catch { } if ('serviceWorker' in navigator && isSecureContext) { const sw = navigator.serviceWorker, had = !!sw.controller; sw.register('sw.js').then(r => { r.update().catch(() => { }); document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => { }); }); }).catch(() => { });
     // A new version starts by itself when nothing is playing or being said.
-    if (had) sw.addEventListener('controllerchange', () => { const go = () => { if (playing() || Shl.on || Talk.mode !== 'idle' || !$('tk').hidden || !$('player').hidden || document.activeElement?.matches('input,textarea')) return setTimeout(go, 5000); location.reload(); }; go(); }); } paintLap(); }
+    if (had) sw.addEventListener('controllerchange', () => { const go = () => { if (playing() || Shl.on || Songs.on() || Talk.mode !== 'idle' || !$('tk').hidden || !$('player').hidden || document.activeElement?.matches('input,textarea')) return setTimeout(go, 5000); location.reload(); }; go(); }); } paintLap(); }
   paintMove(); ytSetup(); try { await refresh(); } catch (e) { say('Could not load the library: ' + e.message); }
   await route(); if (!PC && Lap.cfg) (load('pending', []).length ? sync() : Lap.connect());
 })();

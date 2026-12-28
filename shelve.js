@@ -60,7 +60,7 @@ const Both = (() => {
   let busy = false, fault = ''; const mark = f => f.path + '|' + f.size;
   function made(paths) { store('bothOut', [...new Set([...load('bothOut', []), ...paths])]); setTimeout(run, 1500); }
   async function run() {
-    if (PC || busy || document.hidden || !Lap.cfg || !dirs.length || locked.includes(dirs[0]) || !await Shelve.can(dirs[0])) return 0; busy = true; fault = ''; let n = 0;
+    if (PC || busy || document.hidden || Songs.on() || !Lap.cfg || !dirs.length || locked.includes(dirs[0]) || !await Shelve.can(dirs[0])) return 0; busy = true; fault = ''; let n = 0;
     try {
       if (!Lap.info && !await Lap.connect()) { fault = 'The laptop did not answer. Keep it on, with the player open, on the same Wi-Fi.'; return 0; }
       if (!load('bothSeed', 0)) { // audiobooks made here before the laptop was linked are sent once too
@@ -75,8 +75,9 @@ const Both = (() => {
       const bases = wait.filter(p => !p.ref).map(p => p.base || (p.text ? 'Translated ebooks/' : 'Narrated ebooks/') + p.name), ordered = f => theirs.has(f) || bases.some(x => f.startsWith(x + '/') || f.startsWith(x + '.')); // its own order is collected by sync()
       const { files } = await Lap.call('api/shared'), got = new Set(load('bothGot', [])), own = new Set((await ownFiles()).map(f => f.path));
       for (const f of files) {
+        if (Songs.on()) break; // a song is playing and needs the Wi-Fi: the next round carries on
         if (got.has(mark(f)) || ordered(f.path)) continue; const here = await Shelve.read(f.path);
-        if (here?.size !== f.size && !own.has(f.path)) { say('Saving a new audiobook on this device'); await grab(f.path); n++; } got.add(mark(f)); store('bothGot', [...got].slice(-5000));
+        if (here?.size !== f.size && !own.has(f.path)) { say('Saving a new audiobook on this device'); const ac = new AbortController(), eye = setInterval(() => { if (Songs.on()) ac.abort(); }, 500); try { await grab(f.path, ac.signal); n++; } catch (e) { if (ac.signal.aborted) break; throw e; } finally { clearInterval(eye); } } got.add(mark(f)); store('bothGot', [...got].slice(-5000));
       }
       if (n) { await refresh(); await Shelve.run(); } store('bothAt', Date.now());
     } catch { Lap.info = null; fault = 'The laptop stopped answering. The rest follows by itself when it is back.'; } finally { busy = false; } return n; // the laptop went away: the next round carries on

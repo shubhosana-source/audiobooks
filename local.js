@@ -15,8 +15,8 @@ const Ear = (() => {
   return { saved, ensure, rest() { drop(lanes.long, 'stopped'); }, offline: lang => saved(lang === 'hi' ? 'hear-hi' : 'cmd') || lang !== 'hi' && saved('hear'), async hear(pcm, lang, times) { const r = await post({ kind: lang === 'hi' ? 'hear-hi' : !times && saved('cmd') ? 'cmd' : 'hear', pcm, lang, times }, [pcm.buffer]); return times ? r.chunks || [] : r.text.trim().replace(/^[\[(][^\])]*[\])]$/, ''); }, raw: post, async translate(texts, dir) { return (await post({ kind: dir, texts })).texts; } };
 })();
 
-/** Work in the background waits while someone is talking to the assistant, at most a minute. */
-const calm = async () => { for (let i = 0; i < 240 && typeof Talk !== 'undefined' && Talk.engaged(); i++) await new Promise(r => setTimeout(r, 250)); };
+/** Work in the background waits while someone is talking to the assistant, at most a minute, and while a YouTube song plays, or the song would stutter. */
+const calm = async () => { for (let i = 0; i < 240 && typeof Talk !== 'undefined' && Talk.engaged(); i++) await new Promise(r => setTimeout(r, 250)); while (typeof Songs !== 'undefined' && Songs.on()) await new Promise(r => setTimeout(r, 1000)); };
 
 /* ---------- Ogg Opus: writing small audiobook files, and cutting a piece out of a long one ---------- */
 const Ogg = (() => {
@@ -75,7 +75,7 @@ const Local = (() => {
   }
   /** Works through the waiting books one by one. Finished parts are kept, so it can stop and continue at any time. */
   async function go1() {
-    if (active) return; const j = active = jobs.find(x => x.on); if (!j) { lock?.release().catch(() => { }); lock = null; return paint(); }
+    if (active) return; if (Songs.on()) return void setTimeout(go1, 5000); const j = active = jobs.find(x => x.on); if (!j) { lock?.release().catch(() => { }); lock = null; return paint(); }
     const awake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch { } }; await awake(); document.addEventListener('visibilitychange', awake);
     try { await (j.kind === 'subs' ? listenPart(j) : j.kind === 'osho' ? talks(j) : j.kind === 'tidy' ? Tidy.job(j, paint) : j.kind === 'shrink' ? Shrink.job(j, paint, keepJobs) : make(j)); jobs = jobs.filter(x => x !== j); if (j.kind === 'tidy') Tidy.left(); if (!j.kind) Work.done(j.name, Work.me(), 0, j.now); await refresh(); Talk.tell(`${j.name} is ready on this device.`); }
     catch (e) { j.on = !!j.again && e.message === 'paused'; delete j.again; j.state = j.on ? 'waiting' : e.message === 'paused' ? 'paused' : 'stopped: ' + e.message; }
