@@ -146,16 +146,17 @@ const S = 'Kabir Vani (Hindi)'; try {
   /** What to call each choice aloud: the singer, or the song or channel and length when the singer is the same. */
   function calls(part) {
     const a = part.map(label); if (new Set(a).size === a.length) return a; const b = part.map(e => all().find(x => x.yt.some(y => y[0] === e[0]))?.t || ''); if (b.every(Boolean) && new Set(b).size === b.length) return b;
-    return part.map((e, i) => `${a[i]}, ${e[2] && e[2] !== a[i] ? 'from ' + e[2] + ', ' : ''}${Math.max(1, Math.round(e[3] / 60))} minutes`);
+    const say = (e, i, x) => `${a[i]}, ${e[2] && e[2] !== a[i] ? 'from ' + e[2] + ', ' : ''}${x ? `${Math.floor(e[3] / 60)} minutes ${e[3] % 60} seconds` : `${Math.max(1, Math.round(e[3] / 60))} minutes`}`, c = part.map((e, i) => say(e, i)); return c.map((t, i) => c.indexOf(t) !== c.lastIndexOf(t) ? say(part[i], i, true) : t);
   }
   const NTH = [/\b(?:1|one|first|1st)\b|पहला|एक/i, /\b(?:2|two|second|2nd)\b|दूसरा|दो/i, /\b(?:3|three|third|3rd)\b|तीसरा|तीन/i, /\b(?:4|four|fourth)\b/i, /\b(?:5|five|fifth)\b/i, /\b(?:6|six|sixth)\b/i, /\b(?:7|seven|seventh)\b/i, /\b(?:8|eight|eighth)\b/i, /\b(?:9|nine|ninth)\b/i];
   /** Shows the versions and waits. Nothing plays before a choice. */
+  document.head.append(el('style', { textContent: '#lib:has(~#askHits .pick),#top:has(~#askHits .pick){display:none}' })); // the choices come right under the question
   function which(l, what, o, from = 0, lead = '') {
     close(); // the choices must not be hidden behind the song before
     const go = (i, tap) => { asking = null; o.hits.textContent = ''; if (tap) Talk.hush(); play(l, i); setTimeout(() => { if (box) $('tk').hidden = true; }, 400); return { text: '', keep: false }; }, part = l.slice(from, from + 3), one = l.length === 1;
     asking = { yes: () => one || part.length === 1 ? go(from) : { text: 'Which number?', more: true }, no: () => from + 3 < l.length ? which(l, what, o, from + 3, 'Next ones. ') : (asking = null, o.hits.textContent = '', { text: 'Those were all of them. Tell me another song or singer.', more: true }),
       pick: t => { if (/\b(?:next|more|other)\b/i.test(t)) return null; const w = whoIn(t); if (w) { const i = l.findIndex(e => w[1].test(e[1] + ' ' + e[2])); if (i >= 0) return go(i); return null; } if (toks(t).length + (t.match(/\d+/g) || []).length > 5) return null; const n = NTH.findIndex(re => re.test(t)); return n >= 0 && l[n] ? go(n) : null; } };
-    const mine = asking; o.hits.replaceChildren(...l.slice(0, 40).map((e, i) => el('div', { className: 'row sp hit', style: 'flex-wrap:nowrap' }, el('span', { style: 'min-width:0;overflow-wrap:anywhere' }, `${i + 1}. ${e[1]}`, el('br'), el('small', { className: 'dim', textContent: [e[2], e[3] ? fmt(e[3]) : ''].filter(Boolean).join(' · ') })), btn('Play', () => { if (asking === mine) asking = null; go(i, true); }, i === 0))));
+    const mine = asking; o.hits.replaceChildren(...l.slice(0, 40).map((e, i) => el('div', { className: 'row sp hit pick', style: 'flex-wrap:nowrap' }, el('span', { style: 'min-width:0;overflow-wrap:anywhere' }, `${i + 1}. ${e[1]}`, el('br'), el('small', { className: 'dim', textContent: [e[2], e[3] ? fmt(e[3]) : ''].filter(Boolean).join(' · ') })), btn('Play', () => { if (asking === mine) asking = null; go(i, true); }, i === 0))));
     return { text: lead + (one ? `I found ${what}${what.includes(label(l[0])) ? '' : ', ' + label(l[0])}. Shall I play it?` : `${from ? '' : `I found ${l.length} ${/^songs/.test(what) ? what : 'versions of ' + what}. `}${calls(part).map((n, i) => `Number ${from + i + 1}, ${n}`).join('. ')}. Which one should I play?`), more: true };
   }
   /** Returns null when the request is not about a song, so everything else works as before. */
