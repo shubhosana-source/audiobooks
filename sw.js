@@ -1,6 +1,6 @@
 // Keeps the player itself available offline. Books are never cached or uploaded.
 // Change this number with every update: all files then switch over together.
-const CACHE = 'player-v140', LIBS = 'player-libs-v1';
+const CACHE = 'player-v141', LIBS = 'player-libs-v1';
 const SHELL = ['./', 'index.html', 'local.js', 'ear-task.js', 'hunt.js', 'sections.js', 'shlok.js', 'ashtavakra-en.json', 'talk.js', 'osho.json', 'extras.js', 'diogenes.js', 'shelve.js', 'tidy.js', 'clock.js', 'sections.json', 'engines.js', 'refs.js', 'voice-task.js', 'fast-task.js', 'voice/tokenizer.json', 'vedanta.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 // Code and fonts from these hosts are kept after first use, so everything keeps working offline.
 const KEEP = /^(cdn\.jsdelivr\.net|cdn\.tailwindcss\.com|unpkg\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)$/;

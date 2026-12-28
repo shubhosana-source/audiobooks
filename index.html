@@ -275,8 +275,8 @@ async function refresh(){
   const got=[],shut=[];
   for(const[i,h]of dirs.entries()){if(await h.queryPermission({mode:'read'})!=='granted'){shut.push(h);continue}try{await walk(h,i?h.name+'/':'',got)}catch{say('Could not read '+h.name)}}
   // While Android keeps the folder shut, the library is shown from memory. The folder is asked for only when one of its books is opened.
-  const known=shut.length?load('libPaths',[]).filter(p=>!got.some(f=>f.path===p)&&!own.some(f=>f.path===p)).map(path=>({path,shut:true,get:()=>locked.length?Promise.reject(Error('Android has shut the folder. Open one of its books once.')):Shelve.read(path)})):[];if(!shut.length&&got.length)store('libPaths',got.map(f=>f.path));
-  locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c)}});build(got.concat(known,picked,own));later(()=>Auto.check().catch(()=>{}));
+  const known=shut.length?load('libPaths',[]).filter(p=>!got.some(f=>f.path===p)&&!own.some(f=>f.path===p)).map(path=>Near.has(path)?{path,get:()=>Near.get(path)}:({path,shut:true,get:()=>locked.length?Promise.reject(Error('Android has shut the folder. Open one of its books once.')):Shelve.read(path)})):[];if(!shut.length&&got.length)store('libPaths',got.map(f=>f.path));
+  locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c);Near.card(c)}if(!shut.length)Near.soon(20000)});build(got.concat(known,picked,own));later(()=>Auto.check().catch(()=>{}));
   const s=$('start');s.textContent='';s.hidden=picked.length>0||dirs.length>0&&!shut.length||known.length>0;
   if(shut.length){s.append(el('h2',{textContent:'Open your library'}),el('p',{className:'dim',textContent:'Android asks you to allow the folder again after the app has been closed.'}),el('button',{className:'pri',textContent:'Open '+shut.map(h=>h.name).join(' and '),onclick:unlock}))}
   else s.append(el('h2',{textContent:'Choose your audiobook folder'}),el('p',{className:'dim',textContent:'Pick the folder on this device that holds your books. The files stay where they are and are never uploaded.'}),el('div',{className:'row'},el('button',{className:'pri',textContent:'Choose folder',onclick:pickDir}),el('button',{textContent:'Choose files',onclick:()=>$('fMany').click()})));
@@ -384,7 +384,7 @@ async function openBook(b,i,t,autoplay){
       await new Promise((ok,no)=>{au.onloadedmetadata=ok;au.onerror=()=>no(Error(b.online?'This recording could not be played. Check the internet connection.':'This audio file could not be opened'));au.src=src});
       if(my!==opening)return;au.playbackRate=+$('rate').value;if(t<au.duration-2)au.currentTime=t;cur.ready=true;
       if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:b.parts.length>1?part.name:b.title,artist:b.parts.length>1?b.title:b.shelf,artwork:window.Pics?.get(b.key)?[{src:Pics.get(b.key),type:'image/jpeg'}]:[]});
-      if(autoplay)au.play().catch(()=>{});
+      if(autoplay)au.play().catch(()=>{});if(!b.online&&!b.own)Near.soon(12000);
       const ps=part.subs||tw?.subs,k=ps&&SUB.find(x=>ps[x]);
       if(k){const x=parseSubs(await(await ps[k].get()).text(),k);if(my!==opening)return;segs=x}
       if(!segs.length){const kept=b.online&&(tw||OshoSave.has(part.f.url));$('tx').append(el('div',{className:'none'},cover(b),b.online?el('p',{textContent:kept?'Saved on this device.':'Playing from '+b.online+'.'}):'',b.online&&!kept?btn('Save for offline',e=>{e.target.disabled=true;keep(b,b.id?null:i)}):''));await Live.offer(b,i)}

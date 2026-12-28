@@ -231,3 +231,60 @@ window.Pics = (() => {
   (async () => { try { const [k, v] = await Promise.all([idb('kv', 'readonly', s => s.getAllKeys(RANGE)), idb('kv', 'readonly', s => s.getAll(RANGE))]); k.forEach((x, i) => show(x.slice(4), v[i])); } catch { } later(() => soon(9000)); setInterval(scan, 300000); })();
   return { other, get: k => url.get(k), drop: k => { url.delete(k); idb('kv', 'readwrite', s => s.delete('pic|' + k)).catch(() => { }); }, block, scan, soon, online, choose, small, known, set list(l) { list = l; } };
 })();
+
+/* ---------- books that are always at hand ----------
+   Android shuts the book folder each time the app closes. Books you are listening to are therefore also kept in the app's own
+   storage, which never needs permission. The files in the folder stay where they are. */
+const Near = (() => {
+  const box = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('.near', { create: true }); let have = load('nearHave', {}), busy = false, timer = 0, note = '', paint = () => { };
+  const keep = () => store('nearHave', have), id = p => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < p.length; i++) { const c = p.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } return (a >>> 0).toString(36) + (b >>> 0).toString(36) + p.length + p.match(/\.\w+$/)[0].toLowerCase(); };
+  const many = () => load('nearMany', 5), gb = n => n < 1e9 ? Math.round(n / 1e6) + ' MB' : (n / 1e9).toFixed(1) + ' GB', used = () => Object.values(have).reduce((a, x) => a + x.size, 0);
+  async function get(path) { try { return await (await (await box()).getFileHandle(have[path].n)).getFile(); } catch (e) { delete have[path]; keep(); setTimeout(refresh, 100); throw Error('This copy is gone. Open the book once more.'); } }
+  /** Files that should be at hand: of the last books the part you are in and the next three, or simply everything. */
+  function wanted() {
+    const n = many(), l = books.filter(b => !b.online && !b.own), pick = n === 'all' ? l : l.filter(b => prog[b.key]).sort((a, b) => (prog[b.key].at || 0) - (prog[a.key].at || 0)).slice(0, n); if (cur && l.includes(cur.b) && n && !pick.includes(cur.b)) pick.unshift(cur.b);
+    return pick.flatMap(b => { const i = b === cur?.b ? cur.i : prog[b.key]?.i || 0; return (n === 'all' ? b.parts : b.parts.slice(i, i + 4)).flatMap(p => [p.f, ...Object.values(p.subs || {})]); }).filter(f => !f.url && !f.own);
+  }
+  async function fill() {
+    if (PC || busy || document.hidden || locked.length || !dirs.length || !navigator.storage?.getDirectory) return; busy = true;
+    try {
+      const l = wanted(), d = await box(), names = new Set(l.map(f => f.path)); let full = false;
+      for (const p of Object.keys(have)) if (!names.has(p) && p !== cur?.b.parts[cur.i]?.f.path) { await d.removeEntry(have[p].n).catch(() => { }); delete have[p]; keep(); }
+      for (const [i, f] of l.entries()) {
+        if (document.hidden || locked.length) break; await calm(); let src; try { src = await f.get(); } catch { continue; } if (have[f.path]?.size === src.size) continue;
+        const e = await navigator.storage.estimate().catch(() => ({})); if (e.quota && e.quota - e.usage < src.size + 5e8) { full = true; break; }
+        note = `Copying ${i + 1} of ${l.length}...`; paint(); const n = id(f.path), h = await d.getFileHandle(n, { create: true }), w = await h.createWritable();
+        try { await src.stream().pipeTo(w); if ((await h.getFile()).size !== src.size) throw Error('short'); have[f.path] = { n, size: src.size }; keep(); } catch { await d.removeEntry(n).catch(() => { }); }
+      }
+      note = full ? 'There is not enough free space for more.' : ''; paint();
+    } catch (e) { note = ''; console.warn('near', e.message); } finally { busy = false; }
+  }
+  const soon = (t = 15000) => { clearTimeout(timer); timer = setTimeout(fill, t); }; setInterval(fill, 300000);
+  function card(c) {
+    if (PC || !dirs.length || !navigator.storage?.getDirectory) return; const line = el('p', { className: 'dim', role: 'status' }), s = el('select', { onchange: () => { store('nearMany', s.value === 'all' ? 'all' : +s.value); note = ''; paint(); soon(300); if (locked.length) say('This starts the next time your folder is open.'); } }, ...[[0, 'None'], [5, 'My last 5 books'], [20, 'My last 20 books'], ['all', 'Every book']].map(([v, t]) => el('option', { value: v, textContent: t }))); s.value = String(many());
+    paint = () => { const n = books.filter(b => b.parts.some(p => have[p.f.path])).length; line.textContent = `${n} ${n === 1 ? 'book is' : 'books are'} ready without asking, using ${gb(used())}. ${note}`; }; paint();
+    c.append(el('div', { className: 'box' }, el('b', { textContent: 'Play without asking for the folder' }), el('p', { className: 'dim', textContent: 'Android shuts your folder when the app closes. These books are also kept inside the app, so they play at once, without Allow. "Every book" needs as much space again as your folder.' }), el('label', {}, 'Keep ready', s), line));
+  }
+  return { has: p => !!have[p], get, fill, soon, card, wanted };
+})();
+
+/* ---------- the Back button of the phone ----------
+   It closes what is open, one thing at a time. While something is playing it does not close the app by accident. */
+const Back = (() => {
+  let armed = 0; const seen = i => $(i) && !$(i).hidden;
+  function shutTop() {
+    const d = [...document.querySelectorAll('dialog[open]')].pop(); if (d) { d.close(); return true; }
+    if (seen('tk')) { if (seen('tkOpts')) $('tkOpts').hidden = true; else $('tkX').click(); return true; } if (seen('refs')) { $('refs').hidden = true; return true; }
+    if (seen('player')) { if (seen('snd')) $('snd').hidden = true; else if (seen('tools')) $('tools').hidden = true; else $('pBack').click(); return true; }
+    if (openShelf) { openShelf = ''; draw(); return true; } if ($('askQ').value || view !== 'home') { go('home'); return true; } return false;
+  }
+  // One extra step in the page's history catches the button. It may only be added after a touch.
+  const arm = () => { if (!history.state?.guard && Date.now() > armed) history.pushState({ guard: 1 }, ''); };
+  if (!PC) { for (const t of ['click', 'keyup']) addEventListener(t, () => setTimeout(arm), true);
+    addEventListener('popstate', () => {
+      if (history.state?.guard) return; if (shutTop()) return history.go(1);
+      const work = typeof Local !== 'undefined' && Local.jobs?.some?.(j => j.on); if (!playing() && !Shl.on && !work) return;
+      say(playing() || Shl.on ? 'Still playing. Press Back again to close, or Home to keep listening.' : 'Still working. Press Back again to close.'); armed = Date.now() + 3000; setTimeout(() => { if (!history.state?.guard) history.go(1); }, 3000); // a second press within three seconds really closes the app
+    }); }
+  return { shutTop };
+})();
