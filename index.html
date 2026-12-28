@@ -135,7 +135,7 @@ html,body{overscroll-behavior-y:contain}/* pulling down does not reload the page
     <div id="lapPc" hidden><button id="lapOn"></button><div id="lapQr" style="margin-top:12px"></div></div></div>
   </section>
   <div id="shl" hidden></div>
-  <div id="foldCard"></div><section id="start" class="box" hidden></section>
+  <div id="foldCard"></div><div id="nearCard" hidden></div><section id="start" class="box" hidden></section>
   <div id="top"></div>
   <div id="lib"></div>
   <button id="gita" type="button"><span><b>Vedanta Studio</b><span id="gitaAt"></span></span><em aria-hidden="true">ॐ</em></button>
@@ -246,7 +246,7 @@ function draw(){
   const mine=MAIN.find(([v,,k])=>v===view||k?.some(x=>x[0]===view)),tab=(v,n,on,i,c)=>{const b=el('button',{onclick:()=>go(v)}),s=el('span');if(i){icon(s,i);b.append(s)}b.append(n+(c?' '+c:''));if(on)b.setAttribute('aria-current','page');return b};
   $('tabs').replaceChildren(...MAIN.map(m=>tab(m[0],m[1],m===mine&&!q,m[0])));$('subs').replaceChildren(...(q?[]:mine?.[2]||[]).map(([v,n])=>tab(v,n,v===view,'',{audio:au1.length,text:tx.length}[v])));
   $('gitaAt').textContent=load('shlokAt',0)?.name?'Continue at '+load('shlokAt',0).name:'Gita, Upanishads and more, verse by verse';
-  $('gita').hidden=!!q||view!=='home';$('add').hidden=!!q||view!=='make';$('shl').hidden=!!q||view!=='shlok';document.body.classList.toggle('sh',!$('shl').hidden);$('ttl').textContent=view==='shlok'&&!q?'Vedanta Studio':'My Audiobooks';Shl.bar();
+  $('gita').hidden=!!q||view!=='home';$('nearCard').hidden=!!q||view!=='dirs';$('add').hidden=!!q||view!=='make';$('shl').hidden=!!q||view!=='shlok';document.body.classList.toggle('sh',!$('shl').hidden);$('ttl').textContent=view==='shlok'&&!q?'Vedanta Studio':'My Audiobooks';Shl.bar();
   if(q){const ws=q.split(/\s+/),hit=books.filter(b=>{const t=(b.title+' '+b.shelf+' '+b.parts.map(p=>p.name).join(' ')).toLowerCase();return ws.every(w=>t.includes(w))});
     const os=oshoFind(raw).slice(0,8);if(hit.length)lib.append(shelf('In your library, '+hit.length,hit,false,true));if(os.length)lib.append(shelf('Osho World',os,false,true));Shl.hits(raw,lib);if(!os.length&&!hit.length&&!$('askHits').hasChildNodes()&&!$('askOut').textContent)lib.append(el('p',{className:'dim',textContent:'Not in your library. Press Search to look for free books online, or to ask for what you want.'}));return}
   if(SECT[view]){SECT[view](lib);return}
@@ -276,7 +276,7 @@ async function refresh(){
   for(const[i,h]of dirs.entries()){if(await h.queryPermission({mode:'read'})!=='granted'){shut.push(h);continue}try{await walk(h,i?h.name+'/':'',got)}catch{say('Could not read '+h.name)}}
   // While Android keeps the folder shut, the library is shown from memory. The folder is asked for only when one of its books is opened.
   const known=shut.length?load('libPaths',[]).filter(p=>!got.some(f=>f.path===p)&&!own.some(f=>f.path===p)).map(path=>Near.has(path)?{path,get:()=>Near.get(path)}:({path,shut:true,get:()=>locked.length?Promise.reject(Error('Android has shut the folder. Open one of its books once.')):Shelve.read(path)})):[];if(!shut.length&&got.length)store('libPaths',got.map(f=>f.path));
-  locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c);Near.card(c)}if(!shut.length)Near.soon(20000)});build(got.concat(known,picked,own));later(()=>Auto.check().catch(()=>{}));
+  locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c)}const k=$('nearCard');if(k){k.textContent='';Near.card(k)}if(!shut.length)Near.soon(20000)});build(got.concat(known,picked,own));later(()=>Auto.check().catch(()=>{}));
   const s=$('start');s.textContent='';s.hidden=picked.length>0||dirs.length>0&&!shut.length||known.length>0;
   if(shut.length){s.append(el('h2',{textContent:'Open your library'}),el('p',{className:'dim',textContent:'Android asks you to allow the folder again after the app has been closed.'}),el('button',{className:'pri',textContent:'Open '+shut.map(h=>h.name).join(' and '),onclick:unlock}))}
   else s.append(el('h2',{textContent:'Choose your audiobook folder'}),el('p',{className:'dim',textContent:'Pick the folder on this device that holds your books. The files stay where they are and are never uploaded.'}),el('div',{className:'row'},el('button',{className:'pri',textContent:'Choose folder',onclick:pickDir}),el('button',{textContent:'Choose files',onclick:()=>$('fMany').click()})));
