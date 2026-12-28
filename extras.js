@@ -238,7 +238,7 @@ function bestOf(q, books, min = .6) { const m = pickBook(q, books); return m && 
 // "a free book about stoicism" -> "stoicism"
 const subject = q => q.replace(/^(?:(?:an?|some|any|the)\s+)?(?:(?:free|good|new|online)\s+)*(?:(?:(?:audio\s?|e-?)?books?|something|anything)\s+(?:about|on|by|of|called|named)\s+)/i, '') || q;
 const NUM = { half: .5, one: 1, a: 1, an: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
-const PLACES = [[/osho/i, 'osho', 'Osho World'], [/shlok|gita|vedant|scriptur/i, 'shlok', 'the scriptures'], [/folder/i, 'dirs', 'your folders'], [/ebook/i, 'text', 'your ebooks'], [/audio ?book|library/i, 'audio', 'your audiobooks'], [/create|make/i, 'make', 'Create'], [/free/i, 'find', 'free books'], [/home|main/i, 'home', 'the main page']];
+const PLACES = [[/\b(?:songs?|dohas?|bhajans?|sangeet|baul|bhatiyali)\b/i, 'songs', 'songs and dohas'], [/osho/i, 'osho', 'Osho World'], [/shlok|gita|vedant|scriptur/i, 'shlok', 'the scriptures'], [/folder/i, 'dirs', 'your folders'], [/ebook/i, 'text', 'your ebooks'], [/audio ?book|library/i, 'audio', 'your audiobooks'], [/create|make/i, 'make', 'Create'], [/free/i, 'find', 'free books'], [/home|main/i, 'home', 'the main page']];
 const THIS = /^(?:(?:this|that|the|what (?:he|she|it) (?:just )?said)(?: (?:last|current|same))?(?: (?:phrase|line|sentence|quote|passage|part|verse|words?))?|it)$/i;
 /** Turns a spoken or typed request into a command. Hindi requests for the common controls work too. */
 /** "look for all the books or videos about stoicism on google": what is wanted, and of which kind. */
@@ -403,7 +403,9 @@ function choose(text, yes, no, o) {
 async function command(t, o) {
   const care = Dio.care(t); if (care) return care;
   if (o.talk) t = mend(t);
+  if (asking?.pick) { const p = asking.pick(t); if (p) return p; if (!o.talk) asking = null; }
   if (asking && o.talk) { const a = asking; if (QUIT.test(t.trim())) { asking = null; o.hits.textContent = ''; return { text: 'Okay.' }; } if (YES.test(t.trim())) return surely(t) ? a.yes() : { text: 'Was that a yes for me? Say "yes, do it", or "next".', more: true }; if (NO.test(t.trim())) return a.no(); asking = null; }
+  { const s = await Songs.ask(t, o); if (s) return s; }
   o.said = t; const r = rule(t), vs = await Shl.ask(t, r, o); if (vs) return vs;
   const x = (!r || ['play', 'goto', 'verse'].includes(r.do)) && !(r?.do === 'play' && /^(?:play|listen|start)/i.test(t) && best(r.q, .75)) && !(r?.do === 'goto' && r.v !== 'shlok') && named(t);
   if (x && x.how >= .75) return openScripture(x, o);

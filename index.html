@@ -96,6 +96,7 @@ body.sh #top,body.sh #lib,body.sh #ask,body.sh #askHits,body.sh #start,body.sh #
 @media(max-width:599px){:root{--low:calc(76px + env(safe-area-inset-bottom))}h1{font-size:23px}main{padding-bottom:calc(170px + env(safe-area-inset-bottom))}body.sh main{padding-bottom:250px}#tabs{position:fixed;left:0;right:0;bottom:0;z-index:4;margin:0;display:grid;grid-template-columns:repeat(5,1fr);gap:2px;overflow:visible;background:var(--panel);border-top:1px solid var(--line);padding:5px 6px calc(5px + env(safe-area-inset-bottom))}#tabs button{flex-direction:column;gap:2px;padding:6px 2px;font-size:12px;border-radius:14px;min-height:54px;justify-content:center}#subs{margin:4px 0 16px}#ask button{padding:8px 14px}#tk{bottom:var(--low)}}
 @media(max-width:560px){#mkBooks .hit,#yHits .hit{flex-direction:column;align-items:stretch}#mkBooks .hit .row{flex-wrap:nowrap}#mkBooks .hit button{flex:1}}
 #making .row.sp,#making2 .row.sp{flex-direction:column;align-items:flex-start;gap:8px}#making2 .row .row{margin:0;flex-wrap:wrap}
+#ytp{position:fixed;left:10px;right:10px;bottom:var(--low);max-width:440px;margin:auto;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:10px;z-index:5;box-shadow:0 14px 44px -12px #000b}#ytp iframe{display:block;width:100%;aspect-ratio:16/9;min-height:200px;border:0;border-radius:12px;background:#000}#ytp p{margin:8px 4px 4px}#ytp .row{flex-wrap:nowrap}#ytp .row>*{flex:1;padding:8px 6px;text-align:center}body.yt main{padding-bottom:440px}body.yt :is(#mini,#vbar){display:none}.song .vdev{font:600 17px/1.5 var(--serif);text-align:left;margin:0}.poets{flex-wrap:nowrap;overflow-x:auto;margin:12px -18px;padding:4px 18px;scrollbar-width:none}.poets button{flex:none}.song .poets{margin:4px 0 8px;padding:4px 0}#shl .poets{margin:4px 0 8px;padding:4px 0}.song summary{min-height:44px;padding:8px 0;cursor:pointer}.song summary b{font:600 17px/1.5 var(--serif)}.song summary small{display:block}.song .hit span{min-width:0;overflow-wrap:anywhere}.song .hit{flex-wrap:nowrap;padding:6px 0}.song .hit button{flex:none}
 html,body{overscroll-behavior-y:contain}/* pulling down does not reload the page: a reload makes Android shut the folder */
 </style>
 </head>
@@ -231,7 +232,7 @@ const facts=b=>[b.kind==='text'?'Ebook':b.parts.length>1?b.parts.length+(b.onlin
 const meter=b=>{const p=prog[b.key];if(!p||!(p.f>0))return'';const i=el('i');i.style.width=Math.min(100,p.f*100)+'%';return el('div',{className:'bar'},i)};
 function bookBtn(b){const e=el('button',{className:'bk',title:b.title,ariaLabel:b.title,onclick:()=>openBook(b)},cover(b),meter(b)),f=facts(b);if(f)e.append(el('span',{textContent:f}));return e}
 let openShelf='',view='home';
-const MAIN=[['home','Home'],['audio','Library',[['audio','Audiobooks'],['text','Ebooks'],['dirs','Folders']]],['shlok','Shlokas'],['find','Discover',[['find','Free books'],['osho','Osho World']]],['make','Create']];
+const MAIN=[['home','Home'],['audio','Library',[['audio','Audiobooks'],['text','Ebooks'],['dirs','Folders']]],['shlok','Shlokas',[['shlok','Scriptures'],['songs','Songs and dohas']]],['find','Discover',[['find','Free books'],['osho','Osho World']]],['make','Create']];
 const look=()=>{const d=document.documentElement.dataset.look==='dark';icon($('bLook'),d?'sun':'moon',d?'Use the light look':'Use the dark look')};
 const IDEAS={'Popular ebooks and audiobooks':['Sherlock Holmes','Pride and Prejudice','Art of War','Alice in Wonderland','Time Machine','Dracula'],'Philosophy and wisdom':['Marcus Aurelius','Plato','Seneca','Nietzsche','Bertrand Russell'],'India':['Bhagavad Gita','Upanishads','Rabindranath Tagore','Vivekananda','Mahabharata']};
 icon($('askI'),'search');icon($('bVoices'),'voice');icon($('bFolder'),'folder');icon($('bTalk'),'mic');look();$('bLook').onclick=()=>{const d=document.documentElement;if(d.dataset.look==='dark')delete d.dataset.look;else d.dataset.look='dark';store('look',d.dataset.look||'light');document.querySelector('meta[name=theme-color]').content=d.dataset.look?'#1a1511':'#faf7f2';look()};$('gita').onclick=()=>go('shlok');
@@ -248,7 +249,7 @@ function draw(){
   $('gitaAt').textContent=load('shlokAt',0)?.name?'Continue at '+load('shlokAt',0).name:'Gita, Upanishads and more, verse by verse';
   $('gita').hidden=!!q||view!=='home';$('nearCard').hidden=!!q||view!=='dirs';$('add').hidden=!!q||view!=='make';$('shl').hidden=!!q||view!=='shlok';document.body.classList.toggle('sh',!$('shl').hidden);$('ttl').textContent=view==='shlok'&&!q?'Vedanta Studio':'My Audiobooks';Shl.bar();
   if(q){const ws=q.split(/\s+/),hit=books.filter(b=>{const t=(b.title+' '+b.shelf+' '+b.parts.map(p=>p.name).join(' ')).toLowerCase();return ws.every(w=>t.includes(w))});
-    const os=oshoFind(raw).slice(0,8);if(hit.length)lib.append(shelf('In your library, '+hit.length,hit,false,true));if(os.length)lib.append(shelf('Osho World',os,false,true));Shl.hits(raw,lib);if(!os.length&&!hit.length&&!$('askHits').hasChildNodes()&&!$('askOut').textContent)lib.append(el('p',{className:'dim',textContent:'Not in your library. Press Search to look for free books online, or to ask for what you want.'}));return}
+    const os=oshoFind(raw).slice(0,8);if(hit.length)lib.append(shelf('In your library, '+hit.length,hit,false,true));if(os.length)lib.append(shelf('Osho World',os,false,true));Shl.hits(raw,lib);if(Songs.hits(raw,lib))return;if(!os.length&&!hit.length&&!$('askHits').hasChildNodes()&&!$('askOut').textContent)lib.append(el('p',{className:'dim',textContent:'Not in your library. Press Search to look for free books online, or to ask for what you want.'}));return}
   if(SECT[view]){SECT[view](lib);return}
   const rec=books.concat(extraBooks).filter(b=>prog[b.key]).sort((a,b)=>prog[b.key].at-prog[a.key].at).slice(0,9);
   const shelves=l=>{const sh={};l.forEach(b=>(sh[b.shelf]??=[]).push(b));for(const s of Object.keys(sh).sort())lib.append(shelf(s,sh[s],true))};
@@ -482,6 +483,7 @@ $('pPhone').onclick=async()=>{const b=cur.b;$('pPhone').disabled=true;say('Copyi
 </script>
 <script src="sections.js"></script>
 <script src="shlok.js"></script>
+<script src="songs.js"></script>
 <script src="local.js"></script>
 <script src="hunt.js"></script>
 <script src="diogenes.js"></script>
