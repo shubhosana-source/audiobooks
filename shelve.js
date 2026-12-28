@@ -242,14 +242,14 @@ const Near = (() => {
   async function get(path) { try { return await (await (await box()).getFileHandle(have[path].n)).getFile(); } catch (e) { delete have[path]; keep(); setTimeout(refresh, 100); throw Error('This copy is gone. Open the book once more.'); } }
   /** Files that should be at hand: of the last books the part you are in and the next three, or simply everything. */
   function wanted() {
-    const n = many(), l = books.filter(b => !b.online && !b.own), pick = n === 'all' ? l : l.filter(b => prog[b.key]).sort((a, b) => (prog[b.key].at || 0) - (prog[a.key].at || 0)).slice(0, n); if (cur && l.includes(cur.b) && n && !pick.includes(cur.b)) pick.unshift(cur.b);
-    return pick.flatMap(b => { const i = b === cur?.b ? cur.i : prog[b.key]?.i || 0; return (n === 'all' ? b.parts : b.parts.slice(i, i + 4)).flatMap(p => [p.f, ...Object.values(p.subs || {})]); }).filter(f => !f.url && !f.own);
+    const n = many(), osho = (typeof extraBooks !== 'undefined' ? extraBooks : []).filter(b => b.online === 'Osho World' && (prog[b.key] || b === cur?.b)), l = [...books.filter(b => !b.online && !b.own), ...osho], pick = n === 'all' ? l : l.filter(b => prog[b.key]).sort((a, b) => (prog[b.key].at || 0) - (prog[a.key].at || 0)).slice(0, n); if (cur && l.includes(cur.b) && n && !pick.includes(cur.b)) pick.unshift(cur.b);
+    return pick.flatMap(b => { const i = b === cur?.b ? cur.i : prog[b.key]?.i || 0; return (n === 'all' && !b.online ? b.parts : b.parts.slice(i, i + 4)).map((p, k) => b.online ? Clock.twin(b, i + k) : p).filter(Boolean).flatMap(p => [p.f, ...Object.values(p.subs || {})]); }).filter(f => !f.url && !f.own);
   }
   async function fill() {
     if (PC || busy || document.hidden || locked.length || !dirs.length || !navigator.storage?.getDirectory) return; busy = true;
     try {
       const l = wanted(), d = await box(), names = new Set(l.map(f => f.path)); let full = false;
-      for (const p of Object.keys(have)) if (!names.has(p) && p !== cur?.b.parts[cur.i]?.f.path) { await d.removeEntry(have[p].n).catch(() => { }); delete have[p]; keep(); }
+      for (const p of Object.keys(have)) if (!names.has(p) && p !== cur?.b.parts[cur.i]?.f.path && !(cur?.b.online && Clock.twin(cur.b, cur.i)?.f.path === p)) { await d.removeEntry(have[p].n).catch(() => { }); delete have[p]; keep(); }
       for (const [i, f] of l.entries()) {
         if (document.hidden || locked.length) break; await calm(); let src; try { src = await f.get(); } catch { continue; } if (have[f.path]?.size === src.size) continue;
         const e = await navigator.storage.estimate().catch(() => ({})); if (e.quota && e.quota - e.usage < src.size + 5e8) { full = true; break; }

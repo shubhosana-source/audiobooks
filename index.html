@@ -276,7 +276,7 @@ async function refresh(){
   for(const[i,h]of dirs.entries()){if(await h.queryPermission({mode:'read'})!=='granted'){shut.push(h);continue}try{await walk(h,i?h.name+'/':'',got)}catch{say('Could not read '+h.name)}}
   // While Android keeps the folder shut, the library is shown from memory. The folder is asked for only when one of its books is opened.
   const known=shut.length?load('libPaths',[]).filter(p=>!got.some(f=>f.path===p)&&!own.some(f=>f.path===p)).map(path=>Near.has(path)?{path,get:()=>Near.get(path)}:({path,shut:true,get:()=>locked.length?Promise.reject(Error('Android has shut the folder. Open one of its books once.')):Shelve.read(path)})):[];if(!shut.length&&got.length)store('libPaths',got.map(f=>f.path));
-  locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c)}const k=$('nearCard');if(k){k.textContent='';Near.card(k)}if(!shut.length)Near.soon(20000)});build(got.concat(known,picked,own));later(()=>Auto.check().catch(()=>{}));
+  locked=shut;later(()=>{const c=$('foldCard');if(c){c.textContent='';Shelve.card(c)}const k=$('nearCard');if(k){k.textContent='';Near.card(k)}if(!shut.length)Near.soon(5000)});build(got.concat(known,picked,own));later(()=>Auto.check().catch(()=>{}));
   const s=$('start');s.textContent='';s.hidden=picked.length>0||dirs.length>0&&!shut.length||known.length>0;
   if(shut.length){s.append(el('h2',{textContent:'Open your library'}),el('p',{className:'dim',textContent:'Android asks you to allow the folder again after the app has been closed.'}),el('button',{className:'pri',textContent:'Open '+shut.map(h=>h.name).join(' and '),onclick:unlock}))}
   else s.append(el('h2',{textContent:'Choose your audiobook folder'}),el('p',{className:'dim',textContent:'Pick the folder on this device that holds your books. The files stay where they are and are never uploaded.'}),el('div',{className:'row'},el('button',{className:'pri',textContent:'Choose folder',onclick:pickDir}),el('button',{textContent:'Choose files',onclick:()=>$('fMany').click()})));
@@ -366,7 +366,7 @@ function save(){if(!cur||!cur.ready)return;const{b,i}=cur;let t,f;
   if(b.kind==='audio'){t=au.currentTime;f=(i+(au.duration?t/au.duration:0))/b.parts.length}else{t=si<0?0:si;f=segs.length?t/segs.length:0}
   prog[b.key]={i,t,f,at:Date.now()};store('prog',prog)}
 async function openBook(b,i,t,autoplay){
-  if(b.parts[i??prog[b.key]?.i??0]?.f.shut&&locked.length){try{for(const h of locked)await Shelve.ask(h)}catch{}for(const h of locked)if(await h.queryPermission({mode:'read'})!=='granted'){say('To play this, Android needs you to press Allow.');return}locked=[];setTimeout(()=>refresh().then(()=>Tidy.scan()),4000)}/* the book opens at once; the folder is read again afterwards */
+  const at0=Math.min(i??prog[b.key]?.i??0,b.parts.length-1);if((b.parts[at0]?.f.shut||Clock.twin(b,at0)?.f.shut)&&locked.length){try{for(const h of locked)await Shelve.ask(h)}catch{}let no=false;for(const h of locked)if(await h.queryPermission({mode:'read'})!=='granted')no=true;if(!no){locked=[];setTimeout(()=>refresh().then(()=>Tidy.scan()),4000)}else if(!b.online||!navigator.onLine){say('To play this, Android needs you to press Allow.');return}}/* a talk of Osho World then simply plays from the internet *//* the book opens at once; the folder is read again afterwards */
   if(cur&&cur.b===b&&i===undefined){$('player').hidden=false;return}
   save();stop();Live.stop();Flow.forget();const my=++opening,p=prog[b.key]||{};i=Math.min(i??p.i??0,b.parts.length-1);t=t??p.t??0;
   if(OshoSave.move1(b,i,t,autoplay))return;
@@ -379,12 +379,12 @@ async function openBook(b,i,t,autoplay){
   $('prev').hidden=$('next').hidden=b.parts.length<2;icon($('back'),'back',isA?'Back 15 seconds':'Previous sentence',isA?'15':'1');icon($('fwd'),'fwd',isA?'Forward 30 seconds':'Next sentence',isA?'30':'1');
   try{
     if(isA){
-      const tw=Clock.twin(b,i);let src=tw?'':OshoSave.src(part.f.url);if(!src){const f=await(tw||part).f.get();if(my!==opening)return;if(url)URL.revokeObjectURL(url);src=url=URL.createObjectURL(f.slice(0,f.size,AUD[(tw||part).f.ext]))}
+      let tw=Clock.twin(b,i);if(tw?.f.shut&&locked.length)tw=null;let src=tw?'':OshoSave.src(part.f.url);if(!src){const f=await(tw||part).f.get();if(my!==opening)return;if(url)URL.revokeObjectURL(url);src=url=URL.createObjectURL(f.slice(0,f.size,AUD[(tw||part).f.ext]))}
       await Clock.load(au,b,part.f,tw?'saved':'',()=>my===opening);if(my!==opening)return;
       await new Promise((ok,no)=>{au.onloadedmetadata=ok;au.onerror=()=>no(Error(b.online?'This recording could not be played. Check the internet connection.':'This audio file could not be opened'));au.src=src});
       if(my!==opening)return;au.playbackRate=+$('rate').value;if(t<au.duration-2)au.currentTime=t;cur.ready=true;
       if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:b.parts.length>1?part.name:b.title,artist:b.parts.length>1?b.title:b.shelf,artwork:window.Pics?.get(b.key)?[{src:Pics.get(b.key),type:'image/jpeg'}]:[]});
-      if(autoplay)au.play().catch(()=>{});if(!b.online&&!b.own)Near.soon(12000);
+      if(autoplay)au.play().catch(()=>{});if(!b.online&&!b.own)Near.soon(4000);
       const ps=part.subs||tw?.subs,k=ps&&SUB.find(x=>ps[x]);
       if(k){const x=parseSubs(await(await ps[k].get()).text(),k);if(my!==opening)return;segs=x}
       if(!segs.length){const kept=b.online&&(tw||OshoSave.has(part.f.url));$('tx').append(el('div',{className:'none'},cover(b),b.online?el('p',{textContent:kept?'Saved on this device.':'Playing from '+b.online+'.'}):'',b.online&&!kept?btn('Save for offline',e=>{e.target.disabled=true;keep(b,b.id?null:i)}):''));await Live.offer(b,i)}
