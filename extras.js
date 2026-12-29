@@ -158,13 +158,25 @@ function tune() {
   // The browser's evening-out adds its own volume; take most of that back so the sound never overloads and crackles.
   const extra = .6 * 4 * e * (1 - 1 / (1 + e * .5)); set(nodes.gain.gain, 10 ** ((g - extra * .3) / 20)); set(nodes.lim.threshold, on ? -4 : 0); set(nodes.lim.ratio, on ? 20 : 1); nodes.soft.curve = on ? SOFT : null;
 }
+/** The player's own volume. It works for every recording and with every headphone, also when the volume buttons do not. */
+let vol = Math.max(.05, Math.min(1, +load('vol', 1) || 1));
+function loudness(v) { vol = Math.max(.05, Math.min(1, v)); store('vol', vol); for (const a of [...AUS, Natural.out]) a.volume = vol; const r = $('volR'); if (r) r.value = Math.round(vol * 100); }
+for (const a of [...AUS, Natural.out]) a.volume = vol;
+const far = () => cur?.b.kind === 'audio' && !!cur.b.online && au === AUS[1];
 function paintSound() {
   const box = $('snd'); box.textContent = ''; const s = el('select', { ariaLabel: 'Sound preset' }); for (const k of [...Object.keys(PRESET), 'My own']) s.append(el('option', { textContent: k }));
   s.value = Object.keys(PRESET).find(k => PRESET[k].every((x, i) => x === snd[i])) || 'My own'; s.onchange = () => { if (PRESET[s.value]) { snd = [...PRESET[s.value]]; store('sound', snd); tune(); paintSound(); } };
-  box.append(el('div', { className: 'row sp' }, el('b', { textContent: 'Adjust the sound' }), el('button', { type: 'button', textContent: 'Close', onclick: () => { box.hidden = true; $('bSound').focus({ preventScroll: true }); } })), el('label', {}, 'Preset', s)); BANDS.forEach(([, n, lo, hi], i) => { const r = el('input', { type: 'range', min: lo, max: hi, step: 1, value: snd[i] }); r.oninput = () => { snd = snd.map((x, k) => k === i ? +r.value : x); store('sound', snd); tune(); s.value = 'My own'; }; box.append(el('label', {}, n, r)); });
+  box.append(el('div', { className: 'row sp' }, el('b', { textContent: 'Adjust the sound' }), el('button', { type: 'button', textContent: 'Close', onclick: () => { box.hidden = true; $('bSound').focus({ preventScroll: true }); } })), el('label', {}, 'Volume', el('input', { id: 'volR', type: 'range', min: 5, max: 100, step: 1, value: Math.round(vol * 100), oninput: e => loudness(e.target.value / 100) })), el('label', {}, 'Preset', s));
+  if (far()) {
+    const { b, i } = cur, tw = Clock.twin(b, i); s.disabled = true;
+    box.append(el('div', { className: 'row sp' }, el('p', { className: 'dim', textContent: tw ? 'This talk is also saved on this device. Play the saved copy to use the settings below.' : `This plays straight from ${b.online}, and that site lets the player change only the volume. Save it to use the settings below too.` }),
+      tw ? btn('Play the saved copy', () => openBook(b, i, au.currentTime, playing())) : btn('Save this talk', e => { e.target.disabled = true; keep(b, b.id ? null : i); })));
+  }
+  BANDS.forEach(([, n, lo, hi], i) => { const r = el('input', { type: 'range', min: lo, max: hi, step: 1, value: snd[i], disabled: far() }); r.oninput = () => { snd = snd.map((x, k) => k === i ? +r.value : x); store('sound', snd); tune(); s.value = 'My own'; }; box.append(el('label', {}, n, r)); });
 }
 $('bSound').onclick = () => { $('tools').hidden = true; $('snd').hidden = !$('snd').hidden; if (!$('snd').hidden) paintSound(); };
 for (const e of [AUS[0], Natural.out]) e.addEventListener('play', tune);
+for (const e of AUS) e.addEventListener('loadedmetadata', () => { if (!$('snd').hidden) setTimeout(paintSound); });
 
 /* ---------- free books online: LibriVox recordings and Project Gutenberg texts, both public domain ---------- */
 const safeQ = q => q.replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/'/g, ' ').trim().split(/\s+/).filter(w => !/^(the|a|an|of|by|and|book|audiobook|ebook)$/i.test(w)).slice(0, 8);
@@ -297,7 +309,7 @@ async function act(c, o) {
     case 'resume': { if (cur?.ready) { if (!o.talk && !playing()) toggle(); return { text: '', go: o.talk }; } const b = books.concat(extraBooks).filter(b => prog[b.key]).sort((a, b) => prog[b.key].at - prog[a.key].at)[0]; return b ? play(b) : { text: 'Nothing to continue yet.' }; }
     case 'sleep': { if (c.off) { clearTimeout(slT); $('sleep').value = '0'; return { text: 'No timer. I will go on until you stop me.', dio: 1 }; } const n = Math.max(1, Math.min(600, c.n | 0)); clearTimeout(slT); slT = setTimeout(() => { stop(); tick(); $('sleep').value = '0'; }, n * 60000); { const s = $('sleep'); s.querySelector('.own')?.remove(); if (![...s.options].some(o => +o.value === n)) s.append(el('option', { className: 'own', value: n, textContent: n + ' min' })); s.value = String(n); } return { text: `Okay, I will stop in ${n} minute${n > 1 ? 's' : ''}.` }; }
     case 'speed': { const now = +$('rate').value, all = RATES().sort((a, b) => a - b), v = c.n ? all.reduce((a, x) => Math.abs(x - c.n) < Math.abs(a - c.n) ? x : a) : c.by === 0 ? 1 : all[Math.max(0, Math.min(all.length - 1, all.indexOf(now) + (c.by || 1)))]; $('rate').value = v; $('rate').onchange(); return { text: `Speed ${v}.` }; }
-    case 'volume': { const v = Math.max(.05, Math.min(1, c.n ?? au.volume + c.by)); for (const a of [...AUS, Natural.out]) a.volume = v; return { text: `Volume ${Math.round(v * 100)} percent.` }; }
+    case 'volume': { loudness(c.n ?? vol + c.by); const v = vol; return { text: `Volume ${Math.round(v * 100)} percent.` }; }
     case 'skip': { open1(); if (cur.b.kind === 'text') { jump(si + (c.n > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(c.n) / 5))); return { text: '' }; } au.currentTime = Math.max(0, Math.min((au.duration || 1e9) - 1, au.currentTime + c.n)); const n = Math.abs(c.n), t = n % 60 ? `${n} seconds` : n >= 3600 ? `${n / 3600} hour` : `${n / 60} minute${n > 60 ? 's' : ''}`; return { text: `${c.n < 0 ? 'Back' : 'Forward'} ${t}.` }; }
     case 'top': { open1(); const b = cur.b, i = c.part ? cur.i : 0; await openBook(b, i, 0, !o.talk); return { text: `From the beginning${c.part && b.parts.length > 1 ? ' of ' + b.parts[i].name.split(',')[0] : ''}.`, go: o.talk }; }
     case 'part': { open1(); const b = cur.b, i = c.n ? c.n - 1 : cur.i + c.by; if (i < 0 || i >= b.parts.length) return { text: b.parts.length < 2 ? 'This one has only one part.' : `There are ${b.parts.length} parts, and that is not one of them.` }; await openBook(b, i, 0, !o.talk); return { text: b.parts[i].name.split(',')[0] + '.', go: o.talk }; }

@@ -381,8 +381,10 @@ async function openBook(b,i,t,autoplay){
   try{
     if(isA){
       let tw=Clock.twin(b,i);if(tw?.f.shut&&locked.length)tw=null;let src=tw?'':OshoSave.src(part.f.url);if(!src){const f=await(tw||part).f.get();if(my!==opening)return;if(url)URL.revokeObjectURL(url);src=url=URL.createObjectURL(f.slice(0,f.size,AUD[(tw||part).f.ext]))}
-      await Clock.load(au,b,part.f,tw?'saved':'',()=>my===opening);if(my!==opening)return;
-      await new Promise((ok,no)=>{au.onloadedmetadata=ok;au.onerror=()=>no(Error(b.online?'This recording could not be played. Check the internet connection.':'This audio file could not be opened'));au.src=src});
+      /* sound the page may read goes through the player that Adjust is connected to; other sites' sound can only be made louder or softer */
+      const start=async(a,u,cors)=>{au=a;if(cors)a.crossOrigin='anonymous';else a.removeAttribute('crossorigin');await Clock.load(a,b,part.f,tw?'saved':'',()=>my===opening);if(my!==opening)return;await new Promise((ok,no)=>{a.onloadedmetadata=ok;a.onerror=()=>no(Error(b.online?'This recording could not be played. Check the internet connection.':'This audio file could not be opened'));a.src=u})};
+      const mine=src.startsWith('blob:'),arch=!mine&&/^https:\/\/(www\.)?archive\.org\//.test(src);
+      if(mine)await start(AUS[0],src);else if(arch)try{await start(AUS[0],src.replace('//www.','//'),true)}catch(e){if(my!==opening)return;await start(AUS[1],src)}else await start(AUS[b.online?1:0],src);
       if(my!==opening)return;au.playbackRate=+$('rate').value;if(t<au.duration-2)au.currentTime=t;cur.ready=true;
       if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:b.parts.length>1?part.name:b.title,artist:b.parts.length>1?b.title:b.shelf,artwork:window.Pics?.get(b.key)?[{src:Pics.get(b.key),type:'image/jpeg'}]:[]});
       if(autoplay)au.play().catch(()=>{});if(!b.online&&!b.own)Near.soon(4000);

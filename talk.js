@@ -97,7 +97,7 @@ const Talk = (() => {
     const c = new AudioContext({ sampleRate: 16000 }); await c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORK], { type: 'text/javascript' }))); await c.resume();
     const n = new AudioWorkletNode(c, 'cut'), s = c.createMediaStreamSource(stream); s.connect(n); n.connect(new GainNode(c, { gain: 0 })).connect(c.destination);
     n.port.onmessage = e => { if (e.data.lv != null) return level(e.data.lv); if (e.data.pcm) return hark(e.data.pcm); if (e.data === 'start') { ear = { x: new Float32Array(16000 * 13), n: 0, fr: [], hit: null, next: 40 }; n.port.postMessage({ end: mode === 'ask' ? 80 : mode === 'teach' ? 70 : 60 }); if (mode === 'ask') { clearTimeout(cmdT); state('Listening...'); } return; } utter(e.data); };
-    mic = { c, s, n, stream, test }; silent = 0; const tr = stream.getAudioTracks()[0]; tr.onended = () => { if (mic?.stream === stream) again1(); }; c.onstatechange = () => { if (c.state === 'suspended' && mic?.c === c && !document.hidden) c.resume().catch(() => { }); };
+    mic = { c, s, n, stream, test }; silent = 0; gear(); const tr = stream.getAudioTracks()[0]; tr.onended = () => { if (mic?.stream === stream) again1(); }; c.onstatechange = () => { if (c.state === 'suspended' && mic?.c === c && !document.hidden) c.resume().catch(() => { }); };
   }
   // The voice stops whatever is being heard, a book or a verse, and later continues the same one.
   const live = () => playing() || Shl.on, halt = () => { if (Shl.on) Shl.pause(); if (playing()) { stop(); tick(); } }, again = () => { if (Shl.held) Shl.play(); else if (cur?.ready && !playing()) toggle(); };
@@ -105,8 +105,12 @@ const Talk = (() => {
   /* Android can hand a page a microphone that gives only silence, when another app is holding it. */
   let silent = 0, tries = 0;
   /* An open microphone can change the volume on Android and on Bluetooth headphones, so it rests while something is playing. */
-  const may = () => !Songs.on() && (set.during || !live());
-  setInterval(() => { if (document.hidden || mode !== 'idle' || busy) return; if (mic && !mic.test && !may()) { closeMic(); state('Listening again when you pause'); lit(); } else if (set.wake && !mic && !rec && may() && navigator.userActivation?.hasBeenActive && $('tkState').textContent === 'Listening again when you pause') { state('Assistant'); ears().then(rest, () => { }); } }, 700);
+  let phones = false; const gear = () => navigator.mediaDevices?.enumerateDevices?.().then(l => { phones = !PC && l.some(d => /bluetooth|wired|usb/i.test(d.label)); }).catch(() => { }); // with headphones an open microphone means phone-call sound, and the volume buttons then change the call volume
+  gear(); navigator.mediaDevices?.addEventListener?.('devicechange', gear);
+  const may = () => !Songs.on() && (set.during && !phones || !live());
+  const quietMic = () => { if ((mic || rec) && mode === 'idle' && !busy && !mic?.test && !may()) { closeMic(); state('Listening again when you pause'); lit(); return true; } };
+  for (const a of [...AUS, Natural.out]) a.addEventListener('play', () => quietMic()); // at once, also when a book is started from headphones while the screen is off
+  setInterval(() => { if (mode !== 'idle' || busy) return; if (quietMic()) return; if (document.hidden) return; if (set.wake && !mic && !rec && may() && navigator.userActivation?.hasBeenActive && $('tkState').textContent === 'Listening again when you pause') { state('Assistant'); ears().then(rest, () => { }); } }, 700);
   function again1() { closeMic(); setTimeout(() => { if (set.wake && !mic && !rec && mode === 'idle' && !busy && !document.hidden && may()) ears().then(rest, () => { }); }, 1200); }
   function level(x) {
     $('bTalk')?.style.setProperty('--ear', Math.min(1, x * 6).toFixed(2)); const m = $('tkLv'); if (m) m.style.width = Math.min(100, Math.sqrt(x) * 200) + '%'; if (x > .00002) { silent = 0; tries = 0; return; }
@@ -288,7 +292,7 @@ const Talk = (() => {
     $('tabs').addEventListener('click', e => { if (e.isTrusted && !$('tk').hidden) $('tkX').click(); });
     $('tkX').onclick = () => { hush(); asking = null; rest(); $('tk').hidden = true; $('tkOpts').hidden = true; reply(''); $('tkYou').textContent = ''; };
     $('tkForm').onsubmit = e => { e.preventDefault(); if (Natural.handheld) $('tkQ').blur(); const t = $('tkQ').value.trim(); $('tkQ').value = ''; if (t) { hush(); run(t, true); } };
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && set.wake && !mic && mode === 'idle' && !busy && navigator.userActivation?.hasBeenActive) ears().then(rest, () => { }); else lit(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && set.wake && !mic && mode === 'idle' && !busy && navigator.userActivation?.hasBeenActive) { if (may()) ears().then(rest, () => { }); else { state('Listening again when you pause'); lit(); } } else lit(); });
     // A page may only start the microphone after a touch, so the first touch after opening it starts the waiting.
     if (set.wake) addEventListener('click', () => setTimeout(() => { if (set.wake && !mic && !rec && mode === 'idle' && !busy) ears().then(rest, () => { }); }, 500), { once: true, capture: true });
   }
