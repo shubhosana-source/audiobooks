@@ -17,13 +17,13 @@ const Songs = (() => {
     f.onload = () => f.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), NC);
     setTimeout(() => { if (f.isConnected) f.src = `${NC}/embed/${id}?autoplay=1&playsinline=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`; }, Talk.free(true)); // the microphone goes off first
     const nx = btn('Next', () => play(list, now + 1)); nx.disabled = now >= list.length - 1;
-    box.replaceChildren(f, el('p', { className: 'dim', textContent: 'Loading: ' + title, ariaLive: 'polite' }), row(nx, link('Open in YouTube', watchUrl(id)), btn('Close', close))); delete box.dataset.state;
+    box.replaceChildren(f, el('p', { className: 'dim', textContent: 'Loading: ' + title, ariaLive: 'polite' }), row(nx, link('Open in YouTube', watchUrl(id)), btn('Close', close)), el('label', { className: 'ytvol' }, 'Volume', el('input', { id: 'volY', type: 'range', min: 0, max: 100, step: 1, value: Math.round(load('vol', 1) * 100), oninput: e => loudness(e.target.value / 100) }))); delete box.dataset.state;
     clearTimeout(slowT); slowT = setTimeout(() => { if (box && f.isConnected && !['1', '3'].includes(box.dataset.state)) box.querySelector('p').textContent = `${title}. If it has not started, tap the video.`; }, 12000);
   }
   addEventListener('message', e => {
     if (e.origin !== NC || !box || e.source !== box.querySelector('iframe')?.contentWindow) return; let j; try { j = JSON.parse(e.data); } catch { return; }
     const s = j.event === 'onStateChange' ? j.info : j.event === 'infoDelivery' ? j.info?.playerState : undefined; box.dataset.state = s ?? box.dataset.state ?? '';
-    if (s === 1) box.querySelector('p').textContent = list[now][1];
+    if (s === 1) { box.querySelector('p').textContent = list[now][1]; if (load('vol', 1) < 1) loud(load('vol', 1)); }
     if (s === 0 && now < list.length - 1) play(list, now + 1);
     if (j.event === 'onError') { if (now < list.length - 1) { say('That video does not play here. Trying the next one.'); play(list, now + 1); } else box.querySelector('p').textContent = 'This video does not play here. Try Open in YouTube.'; }
   });
@@ -136,6 +136,9 @@ const S = 'Kabir Vani (Hindi)'; try {
     new MutationObserver((m, o) => { if (!sec.isConnected) o.disconnect(); else if (lib.lastElementChild !== sec) lib.append(sec); }).observe(lib, { childList: true }); return true;
   }
   /* ---- the assistant: "play Milon Hobe by Fakira" lists the versions, asks which one, and plays only what was chosen ---- */
+  /** Android's own buttons sometimes do nothing with headphones. This changes the video's sound itself. */
+  const loud = v => { box?.querySelector('iframe')?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'setVolume', args: [Math.round(v * 100)] }), NC); };
+  document.head.append(el('style', { textContent: '#ytp .ytvol{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:12px;margin-top:8px}#ytp .ytvol input{width:100%}' }));
   const yt = f => box?.querySelector('iframe')?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: f, args: '' }), NC);
   const snd = w => { w = w.toLowerCase(); for (const [a, b] of [['ee', 'i'], ['oo', 'u'], ['sh', 's'], ['ch', 'c'], ['w', 'v'], ['bh', 'b'], ['dh', 'd'], ['kh', 'k'], ['gh', 'g'], ['th', 't'], ['ph', 'f'], ['jh', 'j'], ['aa', 'a'], ['z', 'j'], ['y', 'i'], ['o', 'a'], ['e', 'i']]) w = w.split(a).join(b); return w.replace(/(.)\1+/g, '$1'); };
   const toks = t => (t.toLowerCase().match(/[\p{L}\p{M}]+/gu) || []), like = (a, b) => a === b || Math.min(a.length, b.length) > 2 && alike(a, b) >= .74;
@@ -183,5 +186,5 @@ const S = 'Kabir Vani (Hindi)'; try {
   const on = () => !!box && !['0', '2'].includes(box.dataset.state) && !!box.querySelector('iframe');
   $('bTalk').addEventListener('click', () => { held = on(); if (box) box.dataset.state = '2'; }, true);
   const release = () => { if (held && box) { yt('playVideo'); box.dataset.state = '3'; } held = false; };
-  return { on, release, get held() { return held; }, play, close, forVerse, hits, ready, ask, get D() { return D; }, get box() { return box; } };
+  return { on, loud, release, get held() { return held; }, play, close, forVerse, hits, ready, ask, get D() { return D; }, get box() { return box; } };
 })();

@@ -159,14 +159,14 @@ function tune() {
   const extra = .6 * 4 * e * (1 - 1 / (1 + e * .5)); set(nodes.gain.gain, 10 ** ((g - extra * .3) / 20)); set(nodes.lim.threshold, on ? -4 : 0); set(nodes.lim.ratio, on ? 20 : 1); nodes.soft.curve = on ? SOFT : null;
 }
 /** The player's own volume. It works for every recording and with every headphone, also when the volume buttons do not. */
-let vol = Math.max(.05, Math.min(1, +load('vol', 1) || 1));
-function loudness(v) { vol = Math.max(.05, Math.min(1, v)); store('vol', vol); for (const a of [...AUS, Natural.out]) a.volume = vol; const r = $('volR'); if (r) r.value = Math.round(vol * 100); }
+let vol = Math.max(.05, Math.min(1, +load('vol', 1) || 1)); if (vol !== load('vol', 1)) store('vol', vol);
+function loudness(v) { vol = Math.max(0, Math.min(1, v)); store('vol', vol); Songs.loud(vol); { const y = $('volY'); if (y) y.value = Math.round(vol * 100); } for (const a of [...AUS, Natural.out]) a.volume = vol; const r = $('volR'); if (r) r.value = Math.round(vol * 100); }
 for (const a of [...AUS, Natural.out]) a.volume = vol;
 const far = () => cur?.b.kind === 'audio' && !!cur.b.online && au === AUS[1];
 function paintSound() {
   const box = $('snd'); box.textContent = ''; const s = el('select', { ariaLabel: 'Sound preset' }); for (const k of [...Object.keys(PRESET), 'My own']) s.append(el('option', { textContent: k }));
   s.value = Object.keys(PRESET).find(k => PRESET[k].every((x, i) => x === snd[i])) || 'My own'; s.onchange = () => { if (PRESET[s.value]) { snd = [...PRESET[s.value]]; store('sound', snd); tune(); paintSound(); } };
-  box.append(el('div', { className: 'row sp' }, el('b', { textContent: 'Adjust the sound' }), el('button', { type: 'button', textContent: 'Close', onclick: () => { box.hidden = true; $('bSound').focus({ preventScroll: true }); } })), el('label', {}, 'Volume', el('input', { id: 'volR', type: 'range', min: 5, max: 100, step: 1, value: Math.round(vol * 100), oninput: e => loudness(e.target.value / 100) })), el('label', {}, 'Preset', s));
+  box.append(el('div', { className: 'row sp' }, el('b', { textContent: 'Adjust the sound' }), el('button', { type: 'button', textContent: 'Close', onclick: () => { box.hidden = true; $('bSound').focus({ preventScroll: true }); } })), el('label', {}, 'Volume', el('input', { id: 'volR', type: 'range', min: 0, max: 100, step: 1, value: Math.round(vol * 100), oninput: e => loudness(e.target.value / 100) })), el('label', {}, 'Preset', s));
   if (far()) {
     const { b, i } = cur, tw = Clock.twin(b, i); s.disabled = true;
     box.append(el('div', { className: 'row sp' }, el('p', { className: 'dim', textContent: tw ? 'This talk is also saved on this device. Play the saved copy to use the settings below.' : `This plays straight from ${b.online}, and that site lets the player change only the volume. Save it to use the settings below too.` }),
