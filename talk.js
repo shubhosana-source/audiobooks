@@ -101,13 +101,23 @@ const Talk = (() => {
   }
   // The voice stops whatever is being heard, a book or a verse, and later continues the same one.
   const live = () => playing() || Shl.on, halt = () => { if (Shl.on) Shl.pause(); if (playing()) { stop(); tick(); } }, again = () => { if (Shl.held) Shl.play(); else if (cur?.ready && !playing()) toggle(); };
-  function closeMic() { mic?.stream.getTracks().forEach(t => t.stop()); mic?.c.close(); mic = null; const r = rec; rec = null; r?.abort(); }
+  let shut = 0, hold = 0;
+  function closeMic() { if (mic || rec) shut = Date.now(); mic?.stream.getTracks().forEach(t => t.stop()); mic?.c.close(); mic = null; const r = rec; rec = null; r?.abort(); }
   /* Android can hand a page a microphone that gives only silence, when another app is holding it. */
   let silent = 0, tries = 0;
   /* An open microphone can change the volume on Android and on Bluetooth headphones, so it rests while something is playing. */
-  let phones = false; const gear = () => navigator.mediaDevices?.enumerateDevices?.().then(l => { phones = !PC && l.some(d => /bluetooth|wired|usb/i.test(d.label)); }).catch(() => { }); // with headphones an open microphone means phone-call sound, and the volume buttons then change the call volume
+  let phones = false; const gear = () => navigator.mediaDevices?.enumerateDevices?.().then(l => { const had = phones; phones = !PC && l.some(d => /bluetooth|wired|usb/i.test(d.label)); if (phones && !had && quietMic() && cur?.b.kind === 'audio' && !au.paused) { au.pause(); au.play().catch(() => { }); } }).catch(() => { }); // with headphones an open microphone means phone-call sound, and the volume buttons then change the call volume
   gear(); navigator.mediaDevices?.addEventListener?.('devicechange', gear);
-  const may = () => !Songs.on() && (set.during && !phones || !live());
+  const may = () => Date.now() > hold && !Songs.box && (set.during && !phones || !live());
+  /* Sound that starts while the microphone is open, or just after, stays tied to Android's call volume until it stops, and the volume buttons then do nothing.
+     So the microphone is closed first, and the sound waits for the milliseconds given back here. */
+  function free(always) {
+    if (PC || !always && set.during && !phones) return 0; if ((mic || rec) && !mic?.test) { closeMic(); state('Listening again when you pause'); lit(); }
+    const ms = Math.max(0, shut + 450 - Date.now()); if (ms) hold = Date.now() + ms + 1200; return ms;
+  }
+  { const M = HTMLMediaElement.prototype, go = M.play, end = M.pause, turnOf = new WeakMap(), next = a => { const n = (turnOf.get(a) || 0) + 1; turnOf.set(a, n); return n; };
+    M.pause = function () { next(this); return end.call(this); };
+    M.play = function () { const my = next(this), ms = busy && this === Natural.out ? 0 : free(); return ms ? new Promise(r => setTimeout(r, ms)).then(() => turnOf.get(this) === my ? go.call(this) : undefined) : go.call(this); }; }
   const quietMic = () => { if ((mic || rec) && mode === 'idle' && !busy && !mic?.test && !may()) { closeMic(); state('Listening again when you pause'); lit(); return true; } };
   for (const a of [...AUS, Natural.out]) a.addEventListener('play', () => quietMic()); // at once, also when a book is started from headphones while the screen is off
   setInterval(() => { if (mode !== 'idle' || busy) return; if (quietMic()) return; if (document.hidden) return; if (set.wake && !mic && !rec && may() && navigator.userActivation?.hasBeenActive && $('tkState').textContent === 'Listening again when you pause') { state('Assistant'); ears().then(rest, () => { }); } }, 700);
@@ -201,7 +211,7 @@ const Talk = (() => {
   /** Nothing was said. A question that is waiting for a yes or no stays on the screen, and is listened for once more. */
   let missed = null;
   function quiet() { if (asking) { if (missed !== asking) { missed = asking; return listen(); } return rest(); } reply('I did not hear anything. Tap the microphone and try again.'); rest(); }
-  function rest() { mode = 'idle'; own = false; clearTimeout(cmdT); Songs.release(); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); else if (!may()) { closeMic(); state('Listening again when you pause'); } else if (!mic && !rec && !document.hidden && navigator.userActivation?.hasBeenActive) ears().then(() => { if (mode === 'idle' && !busy) state(`Say "${set.words.split(',')[0].trim()}"`); lit(); }, () => { }); lit(); }
+  function rest() { mode = 'idle'; own = false; clearTimeout(cmdT); if (Songs.held) setTimeout(Songs.release, free(true)); $('tkMic').classList.remove('on'); state(set.wake && (mic || rec) ? `Say "${set.words.split(',')[0].trim()}"` : 'Assistant'); if (heldBook) { heldBook = false; again(); } if (!set.wake) closeMic(); else if (!may()) { closeMic(); state('Listening again when you pause'); } else if (!mic && !rec && !document.hidden && navigator.userActivation?.hasBeenActive) ears().then(() => { if (mode === 'idle' && !busy) state(`Say "${set.words.split(',')[0].trim()}"`); lit(); }, () => { }); lit(); }
   /** While it waits for the phrase the screen stays on, because a phone stops listening when the screen goes off. */
   let bulb = null, asked1 = false, asked2 = false;
   async function lit() { const on = set.wake && !!(mic || rec) && !document.hidden; $('bTalk')?.classList.toggle('ear', on); try { if (on && (!bulb || bulb.released)) bulb = await navigator.wakeLock?.request('screen'); else if (!on && bulb) { bulb.release(); bulb = null; } } catch { } }
@@ -305,7 +315,7 @@ const Talk = (() => {
     for (const l of Dio.LINES) { while (document.hidden || engaged() || live() || Songs.on() || !$('player').hidden) await nap(5000); if (set.voice !== 'diogenes') return; try { const n = await Natural.stock(Dio.voice(l, false)); if (n === null) return; if (n) await nap(1500); } catch { if (++bad > 3) return; await nap(20000); } }
   })();
   function engaged() { return mode === 'ask' || mode === 'teach' || busy || Date.now() - touched < 2500; }
-  return { engaged, get taught() { return mine1; }, get dio() { return set.who === 'diogenes'; }, open, run, tell, woke, ears, hush, tap: null, get set() { return set; }, change: keepSet, get mode() { return mode; } };
+  return { engaged, free, get taught() { return mine1; }, get dio() { return set.who === 'diogenes'; }, open, run, tell, woke, ears, hush, tap: null, get set() { return set; }, change: keepSet, get mode() { return mode; } };
 })();
 
 /* ---------- what was just said, and what it relates to ---------- */
